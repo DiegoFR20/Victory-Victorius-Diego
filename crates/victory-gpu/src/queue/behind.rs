@@ -870,14 +870,16 @@ pub(super) fn map(this: This, ranges: Vec<(usize, usize)>, mapping: Box<dyn FnOn
     }
     let now_ranges = ranges.clone();
     LANE.push_behind(this as usize, false, Job::Map(Box::new(move || run(&later)), ranges), || {
-        // Nothing of the queue's in the line: now, unless mappings handed
-        // on are still to be done (then after them, in order).
-        if mapper::idle() {
-            run(&once);
-        } else {
-            let once = once.clone();
-            mapper::hand(now_ranges, Box::new(move || run(&once)));
-        }
+        // Nothing of the queue's in the line: handed on at once, after any
+        // handed on before (in order). Not done here: this holds the line's
+        // lock, and a mapping waits for every read of title memory in place
+        // to end; a thread reading in place that then wanted the line (the
+        // title's main thread at a present, our thread between jobs) waited
+        // for this one, and this one for it. The title's watchdog ended the
+        // process 30 s into such a stop (session of 2026-11-29, driving).
+        // (With `VICTORY_MAP_THREAD=0` it is done here, as before.)
+        let once = once.clone();
+        mapper::hand(now_ranges, Box::new(move || run(&once)));
     });
 }
 
@@ -1134,14 +1136,6 @@ mod mapper {
         s.busy = true;
         drop(s);
         m.work.notify_one();
-    }
-
-    /// Whether every mapping handed on is done.
-    pub(super) fn idle() -> bool {
-        MAPPER.get().copied().flatten().is_none_or(|m| {
-            let s = m.lock();
-            !s.busy && s.jobs.is_empty()
-        })
     }
 
     /// Waits until every mapping handed on is done.
