@@ -1,6 +1,7 @@
 # VIctory on an RX 9070 XT (randomguy12000's copy)
 
 > [!NOTE]
+> **PROGRESS HAS BEEN HALTED DUE TO CLAUDE LIMIT BEING REACHED, RESETS FRIDAY 1PM AEDT GMT+11. IF YOU WOULD LIKE TO HELP KEEP PROGRESS GOING DONATE BELOW**
 > **This project depends heavily on Claude (Anthropic's AI).** Most of the analysis, fixes and
 > testing here are done with it, and its usage limits are what most often pause the work. When a
 > limit is reached, development stops until it resets.
@@ -19,6 +20,9 @@ copy of the game. It is not affiliated with or endorsed by the game's developer
 or publisher.
 
 ## Where it stands (2026-11-28)
+
+Can play around 30fps with some drops without frame gen. results are constantly changing
+due constantly adding and attempting to improve performance and Visuals.
 
 One machine: Windows 11, Ryzen 7 9800X3D, 32 GB RAM (page file raised to ~80 GB),
 RX 9070 XT. Series S profile, driving in the world, ~4,000-7,000 draws a frame:
