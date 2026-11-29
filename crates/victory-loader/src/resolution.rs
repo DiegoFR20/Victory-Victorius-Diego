@@ -144,6 +144,25 @@ pub const POOL_CHECK: Site = Site {
     bytes: &[0x48, 0x3d, 0xff, 0xff, 0x1f, 0x00, 0x76, 0x01, 0xcc], // cmp rax, 1FFFFFh ; jbe +1 ; int3
 };
 
+/// The title's memory arenas, a row of nine sizes for each console (table
+/// +0x6186250, 0x50 bytes a row: the sum, then the nine; row 0 Series S,
+/// row 1 Series X), copied by +0x1e1ced0 and reserved by +0x1e1cf60. Arena 2
+/// (its allocator +0x71c2808, the one the title's own `XMemAlloc` hook and
+/// its render-target memory draw on) is 1,277 MB on Series S and 2,199 MB on
+/// Series X. At an output above 1080p on Series S it ran out (the title's
+/// stop at +0x2219650, an allocation of 384 KB, 2026-11-29). This is row
+/// 0's arena 2.
+pub const ARENA_2_SERIES_S: Site = Site {
+    at: 0x6186268,
+    what: "Series S graphics arena size",
+    bytes: &[0x00, 0x00, 0xd0, 0x4f, 0x00, 0x00, 0x00, 0x00], // 0x4fd00000: 1,277 MB
+};
+
+/// Series X's arena 2 (0x89700000: 2,199 MB).
+pub fn arena_2_code() -> Vec<u8> {
+    0x8970_0000u64.to_le_bytes().to_vec()
+}
+
 /// What goes at [`POOL_CHECK`]: `jmp +1` in place of `jbe +1`.
 pub fn pool_check_code() -> Vec<u8> {
     let mut c = POOL_CHECK.bytes[..8].to_vec();
@@ -304,6 +323,12 @@ pub unsafe fn apply_asked(base: usize, size: usize) {
         // the console's own size's: also at 3840x2160 on Series S, whose
         // pool is for 1080p. Jumped over whenever a size is asked.
         asked.push((&POOL_CHECK, pool_check_code(), format!("{w}x{h}")));
+        // Above 1080p, Series S's graphics arena is given Series X's size
+        // (nothing changes on Series X, which reads row 1). Reserved and
+        // committed by the title at start; pages it never touches take no RAM.
+        if w * h > 1920 * 1080 {
+            asked.push((&ARENA_2_SERIES_S, arena_2_code(), format!("{w}x{h}: 2,199 MB")));
+        }
     }
     if let Some(s) = asked_render_scale() {
         asked.push((&OWN_SCALE, own_scale_code(s), format!("{s}")));
