@@ -88,6 +88,18 @@ target\diag\victory.exe warm --used                     # pipelines earlier runs
 
 ### `scripts\play.ps1` switches
 
+**Current defaults** (what the plain command runs; each line says how to turn it off or on):
+
+- On: renderer patches 1, 5 and 6 (`-NoPorts`: off); the title's memory read in place
+  (`VICTORY_INPLACE`, `VICTORY_PORT_ALL`); windows of title memory in card memory (`VICTORY_WINDOWS_BAR_MB=3584`);
+  lists written down and translated by our threads (`VICTORY_THIN`).
+- On since 2026-11-29: page mappings in their queue's order (`VICTORY_MAP_IN_LINE`), on a thread of their own
+  (`VICTORY_MAP_THREAD`); mimalloc (`VICTORY_ALLOC=system`: off); copies with known reach (`VICTORY_COPY_REACH`);
+  refreshes of in-place buffers not holding mappings back (`VICTORY_MAP_IN_PLACE`); the streaming log
+  (`stream.txt`; `VICTORY_DSTORAGE_LOG=''`: off). Each `=0` turns it off unless said otherwise.
+- Off unless asked: `-MaxFps`, `-FrameGen`, `-RayTracing`, `-Fsr4K`, `-Output`; the lighting patches
+  (`VICTORY_AMBIENT_SPECULAR`, `VICTORY_AMBIENT_OTHER` are 0); the frame-rate cap stays the title's 30.
+
 | Switch | What it does |
 |---|---|
 | `-Exe <path>` | your copy's executable (required) |
@@ -134,7 +146,7 @@ time are drawn in the corners of the picture; **F3 hides and shows them**
 | `VICTORY_TEXTURE_ORDER` | on | textures picked by index are handed out by what the picture needs first: never shown, newest first; then those with more of their levels arrived; then those waiting for their memory; looks again at textures uploaded already last (they went first, so in a drive into a new place textures never shown waited behind them). `0`: as before |
 | `VICTORY_MAP_TEXTURES` | on | with `VICTORY_MAP_PRECISE`: a page mapping that only textures in the line read (their detiling when prepared) does not wait for the line; those textures are detiled at once from the memory before the mapping, and the mapping goes ahead. Buffer copies, fills and unknown work still hold it back. On Series X the drains were back at 0.3-0.7 a frame and cars vanished again (2026-11-28). `0`: as before |
 | `VICTORY_MAP_IN_LINE` | on | the title's page mappings (textures streamed into its tiled memory) return at once and are done in their queue's order, as on the console, instead of the title's streaming thread waiting for every submission before them to be prepared. A profile (2026-11-29, Series S) had that thread stand 56 % of its time in that wait and the wait for lists to be translated before it, while finished reads went unnoticed for 35-150 ms; with this on it sent 51 batches of reads a second against 33 (250 MB/s against 196) and textures came within a frame of their view's write on average, at about 2 frames a second less while the line's own thread did the mappings. `0`: the drain, as before |
-| `VICTORY_MAP_THREAD` | on | those mappings are done by a thread of their own (`victory-mapper`), not by the thread that prepares and sends the frame (0.41 s of its every second went into them). What the line prepares next waits for them only where it reads memory they still change; a queue's signal waits for all of them. `0`: by the line's thread |
+| `VICTORY_MAP_THREAD` | on | those mappings are done by a thread of their own (`victory-mapper`), not by the thread that prepares and sends the frame (0.41 s of its every second went into them), and never under the line's lock (a stop there was ended by the title's watchdog). What the line prepares next waits for them only where it reads memory they still change; a queue's signal waits for all of them. Series S drive, 2026-11-29: 26.8 frames a second against 25.1 before the mappings went in line (2 of 43 five-second spans under 20 against 5 of 27), 54.6 batches of reads a second against 32.7, 253 MB/s against 196. `0`: by the line's thread |
 | `VICTORY_COPY_REACH` | on | the title's memory-to-memory copies done on the CPU are buffer copies whose reach is known, instead of a step of ours that may write anywhere: while one of those was in the line every page mapping had to wait for it (`VICTORY_MAP_DRAIN`). A copy onto itself stays as before. The mapping summary also says per frame what held mappings back (lists not translated yet, or the kind of step that reached the memory). `0`: as before |
 | `VICTORY_ALLOC` | mimalloc | `system`: our allocations from the process heap, as before. mimalloc gives memory back that the process heap kept (sley's runs on a 32 GB PC: 21.2 against 24.0 GB in use at 6.5 minutes, 3.8 against 1.8 GB free). From Spaghetih/victory-sley-fork 9597deb |
 | `VICTORY_MEMORY_CARD_MB` | 8192 on a 12 GB+ card with 32 GB of RAM or less, else 4096 | how much title memory read by address (ray tracing's structures and the like) goes on the card before the rest goes to the PC's memory; each placement still checks the card's room. From DoubleGhosty/cool_fox fc4ab99 (fabian-wolf09) |
@@ -337,6 +349,14 @@ keeps them. Everything below is what this copy changed on top, measured on the R
   their old picture until a recheck found them changed (40 in a session of 2026-11-29 here, a
   median of 176 frames late). From DoubleGhosty/cool_fox 872c383 (fabian-wolf09).
 
+- Descriptor work from FreddyxS's pull requests to this repository (#2-#5, 2026-11-28): dynamic
+  descriptor slots found through a packed bitmap, a 64-bit word at a time (#3, after Xavi Fortes'
+  VIctory-RDNA 13e1f5e: 32 KiB instead of 256 KiB for 262,144 slots); a fresh table walks the pipeline's
+  sorted declarations with one cursor instead of searching for each slot (#4); a group's constant-buffer
+  declarations are filtered out once per table plan instead of on every bind (#5: 72 % fewer candidates
+  over the title's shaders); and the descriptor tests brought in line with this copy's texture order and
+  padding rules (#2).
+
 ## Credits
 
 This is a tree of other people's work with more on top. The history is kept, and
@@ -373,6 +393,9 @@ commits taken from elsewhere name the commit and its author.
   mimalloc (9597deb). mimalloc itself is Microsoft's (MIT).
 - **[ToLIManl/VIctory-Hydra](https://github.com/ToLIManl/VIctory-Hydra)**: the level-of-detail and culling
   settings and their Max-FPS values (ecbd78b, 85e7e07).
+- **FreddyxS**: the descriptor slot bitmap, table snapshot and table-plan changes and test fixes
+  (pull requests #2-#5 here), and **[Xavi Fortes/VIctory-RDNA](https://github.com/XaviFortes/VIctory-RDNA)**
+  (13e1f5e), whose packed slot map #3 ports.
 - **ZETTROX**: credited in avatarmanz's README.
 - This copy's changes were made with [Claude Code](https://claude.com/claude-code).
 
