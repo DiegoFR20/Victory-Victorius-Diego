@@ -1177,7 +1177,8 @@ extern "system" fn copy_page_mappings(
     #[cfg(windows)]
     if map_in_line() && behind::on() && !behind::ours() {
         MAP_IN_LINE.fetch_add(1, Ordering::Relaxed);
-        behind::map(this, Box::new(move || apply(gathered, ok)));
+        let ranges = gathered.iter().map(|&(to, _, len)| (to as usize, (to + len) as usize)).collect();
+        behind::map(this, ranges, Box::new(move || apply(gathered, ok)));
         return S_OK;
     }
     let _ = this;
@@ -1351,10 +1352,14 @@ static FILLER: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<u6
 pub(crate) static MAP_FRESH: AtomicU64 = AtomicU64::new(0);
 
 /// Whether a page-mapping call goes into the line as a job of its queue's,
-/// done by our thread in order, and returns at once
-/// (`VICTORY_MAP_IN_LINE=1`; off by default; A/B-able). The title's
-/// streaming thread then does not wait for every submission before it to be
-/// prepared. Off: the line is drained first ([`copy_page_mappings`]).
+/// done in order (by a thread of its own, `behind`'s `mapper`), and returns
+/// at once (`VICTORY_MAP_IN_LINE=0`: the line is drained first, as before
+/// ([`copy_page_mappings`]); A/B-able). As on the console, where it is a
+/// command of the queue's. A profile of 2026-11-29 had the title's streaming
+/// thread stand 56 % of its time in the drain and in the wait for lists to be
+/// translated before it, while finished reads went unnoticed; with this on
+/// it sent 51 batches of reads a second against 33, 250 MB/s against 196,
+/// and textures came within a frame of their view's write on average.
 #[cfg(windows)]
 fn map_in_line() -> bool {
     #[cfg(feature = "diagnostics")]
@@ -1362,7 +1367,7 @@ fn map_in_line() -> bool {
         static BIT: std::sync::OnceLock<Result<bool, u32>> = std::sync::OnceLock::new();
         match BIT.get_or_init(|| match crate::ab::bit("VICTORY_MAP_IN_LINE") {
             Some(bit) => Err(bit),
-            None => Ok(std::env::var_os("VICTORY_MAP_IN_LINE").is_some_and(|v| v == "1")),
+            None => Ok(std::env::var_os("VICTORY_MAP_IN_LINE").is_none_or(|v| v != "0")),
         }) {
             Ok(on) => *on,
             Err(bit) => crate::ab::on(*bit),
@@ -1371,7 +1376,7 @@ fn map_in_line() -> bool {
     #[cfg(not(feature = "diagnostics"))]
     {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *ON.get_or_init(|| std::env::var_os("VICTORY_MAP_IN_LINE").is_some_and(|v| v == "1"))
+        *ON.get_or_init(|| std::env::var_os("VICTORY_MAP_IN_LINE").is_none_or(|v| v != "0"))
     }
 }
 

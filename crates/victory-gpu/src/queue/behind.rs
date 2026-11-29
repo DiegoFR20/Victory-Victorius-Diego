@@ -424,8 +424,9 @@ enum Job {
     /// A signal of the queue's.
     Signal(usize, u64),
     /// The queue's page mappings (`super::copy_page_mappings`), done when the
-    /// line gets there.
-    Map(Box<dyn FnOnce() + Send>),
+    /// line gets there (by [`mapper`]'s thread, in order), and the ranges
+    /// they map (address, end; in order, joined).
+    Map(Box<dyn FnOnce() + Send>, Vec<(usize, usize)>),
     /// A frame is shown: the texture and the state its lists leave it in,
     /// and the plane laid over it (`crate::compose`) the same way.
     Present(Option<(std::sync::Arc<crate::resource::HostTexture>, u32)>, Option<(std::sync::Arc<crate::resource::HostTexture>, u32)>, super::Shown),
@@ -577,6 +578,9 @@ impl Work for Job {
             Job::Wait(..) | Job::Value(..) | Job::Lists(..) => {}
             Job::Run(queue, lists, order, round) => {
                 let _ = queue;
+                // What it reads of memory a mapping handed on still changes:
+                // that mapping first.
+                mapper::wait_if(|pending| crate::host::lists_reach(order.iter().map(|&i| lists[i].host()), pending));
                 #[cfg(feature = "diagnostics")]
                 crate::capture::op(queue, || format!("RUN submission of {} lists (its thread's)", order.len()));
                 crate::descriptor::sync_round_for_this(round);
@@ -589,6 +593,7 @@ impl Work for Job {
             }
             Job::Joined(queue, lists, order, parts, signals, round) => {
                 let _ = queue;
+                mapper::wait_if(|pending| crate::host::lists_reach(order.iter().map(|&i| lists[i].host()), pending));
                 #[cfg(feature = "diagnostics")]
                 crate::capture::op(queue, || {
                     format!("RUN {} parts of submissions in one, {} lists (its thread's)", 1 + parts.len(), order.len())
@@ -601,6 +606,10 @@ impl Work for Job {
                 crate::descriptor::sync_round_for_this(0);
                 // (A part that had no list is one all the same.)
                 QUEUED.fetch_sub(1 + parts.len() as u64, Relaxed);
+                // A signal tells the title its mappings before it are done.
+                if !signals.is_empty() {
+                    mapper::wait_idle();
+                }
                 for (fence, value) in signals {
                     if !crate::host::late_signal(fence, value) {
                         crate::fence::set(fence as This, value);
@@ -608,11 +617,12 @@ impl Work for Job {
                 }
             }
             Job::Signal(fence, value) => {
+                mapper::wait_idle();
                 if !crate::host::late_signal(fence, value) {
                     crate::fence::set(fence as This, value);
                 }
             }
-            Job::Map(mapping) => mapping(),
+            Job::Map(mapping, ranges) => mapper::hand(ranges, mapping),
             Job::Present(texture, over, shown) => {
                 if let Some((texture, state)) = texture {
                     // (Where its lists were not translated when the title
@@ -842,7 +852,7 @@ pub(super) fn ours() -> bool {
 /// Page mappings of queue `this`: after what is in the line of it, or now
 /// if nothing of its is (with nothing of the queue's able to come in
 /// between).
-pub(super) fn map(this: This, mapping: Box<dyn FnOnce() + Send>) {
+pub(super) fn map(this: This, ranges: Vec<(usize, usize)>, mapping: Box<dyn FnOnce() + Send>) {
     // One of the two runs it: the job when the line gets there, or `now`.
     let once = std::sync::Arc::new(std::sync::Mutex::new(Some(mapping)));
     let run = |once: &std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>| {
@@ -852,7 +862,23 @@ pub(super) fn map(this: This, mapping: Box<dyn FnOnce() + Send>) {
         }
     };
     let later = once.clone();
-    LANE.push_behind(this as usize, false, Job::Map(Box::new(move || run(&later))), || run(&once));
+    let mut ranges = ranges;
+    {
+        let mut joined = Vec::new();
+        crate::host::join_ranges_pub(&mut joined, ranges.drain(..));
+        ranges = joined;
+    }
+    let now_ranges = ranges.clone();
+    LANE.push_behind(this as usize, false, Job::Map(Box::new(move || run(&later)), ranges), || {
+        // Nothing of the queue's in the line: now, unless mappings handed
+        // on are still to be done (then after them, in order).
+        if mapper::idle() {
+            run(&once);
+        } else {
+            let once = once.clone();
+            mapper::hand(now_ranges, Box::new(move || run(&once)));
+        }
+    });
 }
 
 /// This thread does work the line waits for.
@@ -869,6 +895,7 @@ pub(super) fn drain() {
     }
     let began = Instant::now();
     LANE.drain();
+    mapper::wait_idle();
     STATS[DRAINING].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
     STATS[DRAINS].fetch_add(1, Relaxed);
 }
@@ -949,6 +976,9 @@ fn jobs_of(this: This, lists: &[This], round: u64) -> Vec<Job> {
 /// nothing, behind the flights in the air, or now.
 pub(super) fn signal(this: This, fence: This, value: u64) {
     let fence = fence as usize;
+    // (Set at once if the queue has nothing in the line: its mappings handed
+    // on are done first. In the line, its job waits for them.)
+    mapper::wait_idle();
     LANE.push_behind(this as usize, false, Job::Signal(fence, value), || {
         if !crate::host::late_signal(fence, value) {
             crate::fence::set(fence as This, value);
@@ -996,6 +1026,152 @@ pub(super) fn line(frames: f64) {
         s[FORCED] / frames,
         s[JOINED] / frames
     );
+}
+
+/// The thread that does the page mappings the line reaches
+/// (`VICTORY_MAP_THREAD=0`: the line's own thread does them, as before).
+///
+/// With the mappings in the line (`VICTORY_MAP_IN_LINE`) the title's
+/// streaming thread no longer waits for them, but our thread that prepares
+/// and sends the frame did them: 0.41 s of every second there against 0.10 s
+/// when the streaming thread did them, as they now ran beside the title's own
+/// mapping calls (session of 2026-11-29, Series S; frames 23.0 a second
+/// against 25.1). Here they are done in order on a thread of their own; what
+/// the line does next waits for them only where it reads memory they still
+/// change ([`wait_if`]), and a signal of the queue's only once they are all
+/// done ([`wait_idle`]), as the console's queue would have done them first.
+mod mapper {
+    use std::collections::VecDeque;
+    use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
+
+    type Mapping = Box<dyn FnOnce() + Send>;
+
+    #[derive(Default)]
+    struct State {
+        jobs: VecDeque<(Vec<(usize, usize)>, Mapping)>,
+        /// What the mappings handed on and not done yet map (in order,
+        /// joined).
+        pending: Vec<(usize, usize)>,
+        /// One is handed on and not done.
+        busy: bool,
+    }
+
+    struct Mapper {
+        state: Mutex<State>,
+        work: Condvar,
+        done: Condvar,
+    }
+
+    impl Mapper {
+        fn lock(&self) -> MutexGuard<'_, State> {
+            self.state.lock().unwrap_or_else(|e| e.into_inner())
+        }
+    }
+
+    fn on() -> bool {
+        static ON: OnceLock<bool> = OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("VICTORY_MAP_THREAD").is_none_or(|v| v != "0"))
+    }
+
+    static MAPPER: OnceLock<Option<&'static Mapper>> = OnceLock::new();
+
+    /// The thread, started the first time; `None` if off or it would not start.
+    fn mapper() -> Option<&'static Mapper> {
+        *MAPPER.get_or_init(|| {
+            if !on() {
+                return None;
+            }
+            let m: &'static Mapper =
+                Box::leak(Box::new(Mapper { state: Mutex::default(), work: Condvar::new(), done: Condvar::new() }));
+            let started = std::thread::Builder::new().name("victory-mapper".into()).spawn(move || serve(m)).is_ok();
+            if started {
+                tracing::info!("page mappings done by a thread of their own (VICTORY_MAP_THREAD=0: by the line's)");
+            }
+            started.then_some(m)
+        })
+    }
+
+    fn serve(m: &'static Mapper) {
+        // It does work the line waits for: no drain from here.
+        super::no_drain_here();
+        {
+            use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
+            // SAFETY: a plain call on our own thread.
+            unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL) };
+        }
+        let mut s = m.lock();
+        loop {
+            let Some((_, mapping)) = s.jobs.pop_front() else {
+                s.busy = false;
+                s.pending.clear();
+                m.done.notify_all();
+                s = m.work.wait(s).unwrap_or_else(|e| e.into_inner());
+                continue;
+            };
+            drop(s);
+            mapping();
+            s = m.lock();
+            // What is left to map: the ones still waiting.
+            let mut left: Vec<(usize, usize)> = Vec::new();
+            crate::host::join_ranges_pub(&mut left, s.jobs.iter().flat_map(|(r, _)| r.iter().copied()));
+            s.pending = left;
+            m.done.notify_all();
+        }
+    }
+
+    /// Hands `mapping` of `ranges` on, after the ones before it; done here if
+    /// there is no thread.
+    pub(super) fn hand(ranges: Vec<(usize, usize)>, mapping: Mapping) {
+        let Some(m) = mapper() else {
+            mapping();
+            return;
+        };
+        let mut s = m.lock();
+        let mut pending = std::mem::take(&mut s.pending);
+        crate::host::join_ranges_pub(&mut pending, ranges.iter().copied());
+        s.pending = pending;
+        s.jobs.push_back((ranges, mapping));
+        s.busy = true;
+        drop(s);
+        m.work.notify_one();
+    }
+
+    /// Whether every mapping handed on is done.
+    pub(super) fn idle() -> bool {
+        MAPPER.get().copied().flatten().is_none_or(|m| {
+            let s = m.lock();
+            !s.busy && s.jobs.is_empty()
+        })
+    }
+
+    /// Waits until every mapping handed on is done.
+    pub(super) fn wait_idle() {
+        let Some(m) = MAPPER.get().copied().flatten() else {
+            return;
+        };
+        let mut s = m.lock();
+        while s.busy || !s.jobs.is_empty() {
+            s = m.done.wait(s).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    /// Waits until every mapping handed on is done if `reaches` says what
+    /// they still map is read or written.
+    pub(super) fn wait_if(reaches: impl FnOnce(&[(usize, usize)]) -> bool) {
+        let Some(m) = MAPPER.get().copied().flatten() else {
+            return;
+        };
+        let pending = {
+            let s = m.lock();
+            if !s.busy && s.jobs.is_empty() {
+                return;
+            }
+            s.pending.clone()
+        };
+        if reaches(&pending) {
+            wait_idle();
+        }
+    }
 }
 
 #[cfg(test)]
