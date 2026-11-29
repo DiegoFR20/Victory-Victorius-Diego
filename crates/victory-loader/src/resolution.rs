@@ -300,9 +300,10 @@ pub unsafe fn apply_asked(base: usize, size: usize) {
     let mut asked: Vec<(&Site, Vec<u8>, String)> = Vec::new();
     if let Some((w, h)) = asked_output() {
         asked.push((&OUTPUT, output_code(w, h), format!("{w}x{h}")));
-        if (w, h) != (3840, 2160) {
-            asked.push((&POOL_CHECK, pool_check_code(), format!("{w}x{h}")));
-        }
+        // The check only stops the title (an `int3`) where its pool is not
+        // the console's own size's: also at 3840x2160 on Series S, whose
+        // pool is for 1080p. Jumped over whenever a size is asked.
+        asked.push((&POOL_CHECK, pool_check_code(), format!("{w}x{h}")));
     }
     if let Some(s) = asked_render_scale() {
         asked.push((&OWN_SCALE, own_scale_code(s), format!("{s}")));

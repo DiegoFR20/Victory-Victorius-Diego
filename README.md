@@ -110,6 +110,7 @@ target\diag\victory.exe warm --used                     # pipelines earlier runs
 | `-FrameGen` | with `-Fsr4K`: AMD frame generation, 2x shown frames |
 | `-SkipIntro` | skips the logo and intro movies (`VICTORY_SKIP_BINK=1`; `all` skips looping menu movies too) |
 | `-Output <size>` | the title's output size: 3840x2160, 2560x1440, 1920x1080, 1664x936, 1280x720; with `-Fsr4K`, what FSR upscales to. On Series S the title renders at 2/3 of it (4K: 2560x1440); use 4K there, 1440p draws the interface large |
+| (`VICTORY_BIG_FROM_OURS`) | with `-Output` | committed resources of 8 MiB or more take their memory from ours, not the title's allocator, whose pool for screen-sized targets fits only its console's own output (Series S at 1440p and 4K stopped on purpose at the back buffer, 2026-11-29). `0`: never; `1`: always |
 | `-Fsr` | Series S: PC FidelityFX FSR 4.1.2 (`-FfxDir`) instead of the title's own upscaler (`VICTORY_UPSCALER=7`, `VICTORY_FSR_HOST`). Seen running 2026-11-29: 1280x720 to 1920x1080 at the default output |
 | `-RenderScale 0.2-1` | the title's render size as a share of the output |
 | `-Sharpen 0-1` | sharpening of the shown frame |

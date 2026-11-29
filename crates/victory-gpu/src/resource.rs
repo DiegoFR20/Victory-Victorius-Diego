@@ -996,6 +996,24 @@ fn resource_attributes(info: AllocationInfo, heap_kind: u32) -> u64 {
     GRAPHICS_ALLOCATOR | pages << 14 | alignment << 24 | memory << 29
 }
 
+/// Whether a committed resource of `size` bytes takes its memory from our
+/// allocator rather than the title's (as heaps the title makes do): with an
+/// output size the title did not pick (`VICTORY_OUTPUT`), one of 8 MiB or
+/// more (`VICTORY_BIG_FROM_OURS=0`: never; `=1`: always, whatever the output).
+///
+/// The title's allocator keeps a pool for its screen-sized targets that fits
+/// its console's own output: on Series S at 2560x1440 it stopped on purpose
+/// at its 15 MB back buffer (title+0x56a2afd, 2026-11-29), at 3840x2160 at
+/// its 32 MB one. Memory of ours is the same title memory to everything else.
+fn big_from_ours(size: u64) -> bool {
+    static WHEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *WHEN.get_or_init(|| match std::env::var("VICTORY_BIG_FROM_OURS").ok().as_deref().map(str::trim) {
+        Some("0") => false,
+        Some("1") => true,
+        _ => std::env::var_os("VICTORY_OUTPUT").is_some(),
+    }) && size >= 8 << 20
+}
+
 impl Memory {
     /// A committed resource's memory: from the title's allocator if the
     /// runtime named one, else our own; zeroed either way.
@@ -1003,6 +1021,9 @@ impl Memory {
         let Some(&(alloc, _)) = ALLOCATOR.get() else {
             return Memory::new(info);
         };
+        if big_from_ours(info.size) {
+            return Memory::new(info);
+        }
         let layout = Layout::from_size_align(info.size as usize, info.alignment as usize)
             .map_err(|_| E_INVALIDARG)?;
         let attributes = resource_attributes(info, heap_kind);
