@@ -627,6 +627,30 @@ pub(crate) fn wrote(at: usize, len: usize) {
     }
 }
 
+/// The 64 KiB blocks at other addresses that show pages of `[at, at +
+/// len)` ([`elsewhere`]), each once.
+fn other_blocks(at: usize, len: usize) -> Vec<usize> {
+    let mut others: Vec<usize> = elsewhere(at, len).into_iter().flat_map(|(_, others)| others).collect();
+    others.sort_unstable();
+    others.dedup();
+    others
+}
+
+/// `[at, at + len)` is written in a way the guards do not see (our own
+/// write, a file read the kernel does): the placed textures there change
+/// with no descriptor written, and so do those at every other address that
+/// shows the same pages. A texture viewed at such an address kept the old
+/// bytes until its next look found it changed ("a texture picked by index
+/// changed after its upload with nothing to tell of it", every one with its
+/// blocks shown elsewhere). From DoubleGhosty/cool_fox 872c383
+/// (fabian-wolf09).
+fn written_unseen(at: usize, len: usize) {
+    crate::descriptor::host::remapped(at, len);
+    for other in other_blocks(at, len) {
+        crate::descriptor::host::remapped(other, BLOCK);
+    }
+}
+
 /// The blocks of `[at, at + len)` whose pages the title shows at other
 /// addresses too, and there.
 fn elsewhere(at: usize, len: usize) -> Vec<(usize, Vec<usize>)> {
@@ -2628,7 +2652,7 @@ pub fn writing(at: usize, len: usize) {
         let _ = opened;
     }
     // A placed texture there changes with no descriptor written.
-    crate::descriptor::host::remapped(at, len);
+    written_unseen(at, len);
 }
 
 /// The kernel writes title memory `[at, at + len)` until what this returns
@@ -2658,7 +2682,7 @@ pub fn kernel_writing(at: usize, len: usize) -> KernelWrite {
             g.kernel.push((first, last));
         }
     }
-    crate::descriptor::host::remapped(at, len);
+    written_unseen(at, len);
     KernelWrite(first, if len == 0 { first } else { last })
 }
 

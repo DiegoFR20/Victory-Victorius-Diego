@@ -27,6 +27,8 @@ mod crash;
 // The title's frame rate and output size patches, from avatarmanz's later main.
 pub mod frame_rate;
 pub mod resolution;
+// The title's level-of-detail and culling settings, from ToLIManl/VIctory-Hydra.
+pub mod lod;
 // Title patches for the 1.0.2.1 executable (render scale, own upscaler,
 // watchdog), from randomguy12000/VIctorious (ported there from trustno1-coder/VIctory-NVIDIA).
 #[cfg(windows)]

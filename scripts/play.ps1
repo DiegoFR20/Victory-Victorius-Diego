@@ -14,6 +14,8 @@
 # -Sharpen      sharpening of the shown frame, 0 to 1 (0.6 suits a render scale of 0.67)
 # -NoPorts      without renderer patches 1, 5 and 6 (avatarmanz; on by default: constants heap and constant buffers read
 #               in place, guards' lock shared; ~34 instead of ~43 ms a frame on Series S, lamps can flicker, trees pop)
+# -MaxFps       VIctory-Hydra's Max-FPS level of detail: plainer objects sooner, fewer small ones in the distance
+#               (LOD scale 0.25, small cull 3.5, vehicle LOD bias 1.5; from ToLIManl/VIctory-Hydra 85e7e07)
 # -More         other settings: -More @{VICTORY_THIN='0'}
 # Run it from a normal window, not as administrator: the driver then keeps its shader cache elsewhere.
 param(
@@ -31,6 +33,7 @@ param(
     [switch]$Ports,
     [switch]$NoPorts,
     [switch]$FrameGen,
+    [switch]$MaxFps,
     [switch]$SkipIntro
 )
 $settings = @{
@@ -118,6 +121,11 @@ if ($Output -ne '') { $settings.VICTORY_OUTPUT = $Output }
 # cost about 36 ms of the card's time a frame here (timelines tl2: 61 ms busy with it, 25 without);
 # without it trees and palms can drop out for a few frames. -More @{VICTORY_PORT_CONSTANTS_ORDER='1'} brings it back.
 if (-not $NoPorts) { $settings.VICTORY_PORT_CONSTANTS = '1'; $settings.VICTORY_PORT_CBV = '1'; $settings.VICTORY_PORT_GUARD = '1'; $settings.VICTORY_PORT_CONSTANTS_ORDER = '0' }
+if ($MaxFps) {
+    $settings.VICTORY_LOD_SCALE = '0.25'
+    $settings.VICTORY_SMALL_CULL = '3.5'
+    $settings.VICTORY_VEHICLE_LOD_BIAS = '1.5'
+}
 foreach ($k in $More.Keys) { $settings[$k] = $More[$k] }
 
 $victory = Join-Path $PSScriptRoot "..\target\$Build\victory.exe"

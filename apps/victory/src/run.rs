@@ -215,6 +215,11 @@ pub fn run(
         #[cfg(windows)]
         // SAFETY: as above.
         unsafe { victory_loader::resolution::apply_asked(image.base(), size) };
+        // Level of detail and culling (VICTORY_LOD_SCALE, VICTORY_SMALL_CULL,
+        // VICTORY_VEHICLE_LOD_BIAS; each off without it), from VIctory-Hydra.
+        #[cfg(windows)]
+        // SAFETY: as above.
+        unsafe { victory_loader::lod::apply_asked(image.base(), size) };
     }
     if !execute {
         println!("not executing (pass --execute to start the title)");

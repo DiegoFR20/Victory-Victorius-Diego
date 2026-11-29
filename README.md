@@ -94,6 +94,7 @@ target\diag\victory.exe warm --used                     # pipelines earlier runs
 | `-Sharpen 0-1` | sharpening of the shown frame |
 | `-RayTracing` | the title's ray-traced indirect light (about a third slower) |
 | `-Safe` | without the newer, faster ways: the first thing to try when something is wrong |
+| `-MaxFps` | VIctory-Hydra's Max-FPS level of detail (`VICTORY_LOD_SCALE=0.25`, `VICTORY_SMALL_CULL=3.5`, `VICTORY_VEHICLE_LOD_BIAS=1.5`): objects turn plainer sooner and small distant ones are left out, so fewer are drawn and streamed. Off by default: things in the distance look simpler and may pop in closer |
 | `-Build diag\|release` | which build to start (`diag`, the default, is the one measured) |
 | `-More @{NAME='value'}` | any other `VICTORY_...` setting, e.g. `-More @{VICTORY_THIN='0'}` |
 
@@ -125,6 +126,9 @@ time are drawn in the corners of the picture; **F3 hides and shows them**
 | `VICTORY_TEXTURE_ORDER` | on | textures picked by index are handed out by what the picture needs first: never shown, newest first; then those with more of their levels arrived; then those waiting for their memory; looks again at textures uploaded already last (they went first, so in a drive into a new place textures never shown waited behind them). `0`: as before |
 | `VICTORY_MAP_TEXTURES` | on | with `VICTORY_MAP_PRECISE`: a page mapping that only textures in the line read (their detiling when prepared) does not wait for the line; those textures are detiled at once from the memory before the mapping, and the mapping goes ahead. Buffer copies, fills and unknown work still hold it back. On Series X the drains were back at 0.3-0.7 a frame and cars vanished again (2026-11-28). `0`: as before |
 | `VICTORY_COPY_REACH` | on | the title's memory-to-memory copies done on the CPU are buffer copies whose reach is known, instead of a step of ours that may write anywhere: while one of those was in the line every page mapping had to wait for it (`VICTORY_MAP_DRAIN`). A copy onto itself stays as before. The mapping summary also says per frame what held mappings back (lists not translated yet, or the kind of step that reached the memory). `0`: as before |
+| `VICTORY_ALLOC` | mimalloc | `system`: our allocations from the process heap, as before. mimalloc gives memory back that the process heap kept (sley's runs on a 32 GB PC: 21.2 against 24.0 GB in use at 6.5 minutes, 3.8 against 1.8 GB free). From Spaghetih/victory-sley-fork 9597deb |
+| `VICTORY_MEMORY_CARD_MB` | 8192 on a 12 GB+ card with 32 GB of RAM or less, else 4096 | how much title memory read by address (ray tracing's structures and the like) goes on the card before the rest goes to the PC's memory; each placement still checks the card's room. From DoubleGhosty/cool_fox fc4ab99 (fabian-wolf09) |
+| `VICTORY_LOD_SCALE`, `VICTORY_SMALL_CULL`, `VICTORY_VEHICLE_LOD_BIAS` | the title's own | the title's level-of-detail distance scale (0.05-1, or `low` 0.25, `med` 0.35, `high` 0.5), small-object cull threshold (0.25-16; higher culls more) and vehicle LOD bias (-2 to 4), each patched where its settings code stores it (left alone where the bytes differ). From ToLIManl/VIctory-Hydra ecbd78b; `-MaxFps` sets all three |
 | `VICTORY_DSTORAGE_LOG` | `stream.txt` (play.ps1) | the streaming log: each DirectStorage read's times (queued, submitted, started, finished), when the title saw it done, and each second's cost of page mappings. A run of 2026-11-28 showed the reads themselves fast (median under 1 ms, 99th percentile 8 ms, about 1 of 16 workers busy) and the title's mapping calls costing 0.17 s a second on average, 0.6-0.9 s in the worst seconds. `-More @{VICTORY_DSTORAGE_LOG=''}`: none |
 | `VICTORY_INPLACE` | 1 (play.ps1) | windows of title memory in the title's private memory read where they are (a host heap opened on them), not copied; page-pool memory is copied as before |
 | `VICTORY_WINDOWS_BAR_MB` | 3584 (play.ps1) | windows of title memory (host copies shaders read) kept in the card's memory and written through the resizable BAR, not in the PC's memory: on a 32 GB PC the free memory fell from 1.8 GB a minute in to under 0.2 GB at 16 minutes (12 fps, audio lagging) with about 3 GB of windows in the PC's memory and 7 GB of the card unused |
@@ -318,6 +322,11 @@ keeps them. Everything below is what this copy changed on top, measured on the R
   recording threads' profile of this copy: about 15 times fewer copy calls, and some 8-16 % less time
   per draw with both on in one A/B run (four phases each, noisy).
 
+- Textures picked by index that are viewed at a second address of the same pages are told when
+  our own writes or a file read change those pages, as the guarded writes already were: they kept
+  their old picture until a recheck found them changed (40 in a session of 2026-11-29 here, a
+  median of 176 frames late). From DoubleGhosty/cool_fox 872c383 (fabian-wolf09).
+
 ## Credits
 
 This is a tree of other people's work with more on top. The history is kept, and
@@ -347,6 +356,13 @@ commits taken from elsewhere name the commit and its author.
 - **[trustno1-coder/victory-nvidia](https://github.com/trustno1-coder/victory-nvidia)**: the 1 MB
   card-buffer setting, and the intro skip as carried there.
 - **[TaynanGT/Vice-Tay](https://github.com/TaynanGT/Vice-Tay)**: the frame generation code.
+- **[DoubleGhosty/cool_fox](https://github.com/DoubleGhosty/cool_fox)** (fabian-wolf09): textures at a
+  page's other addresses told of unseen writes (872c383), and more title memory by address on the card
+  where RAM is short (fc4ab99).
+- **[Spaghetih/victory-sley-fork](https://github.com/Spaghetih/victory-sley-fork)**: our allocations from
+  mimalloc (9597deb). mimalloc itself is Microsoft's (MIT).
+- **[ToLIManl/VIctory-Hydra](https://github.com/ToLIManl/VIctory-Hydra)**: the level-of-detail and culling
+  settings and their Max-FPS values (ecbd78b, 85e7e07).
 - **ZETTROX**: credited in avatarmanz's README.
 - This copy's changes were made with [Claude Code](https://claude.com/claude-code).
 
