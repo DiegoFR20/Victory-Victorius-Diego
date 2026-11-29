@@ -1,5 +1,13 @@
 # VIctory on an RX 9070 XT (randomguy12000's copy)
 
+> [!NOTE]
+> **This project depends heavily on Claude (Anthropic's AI).** Most of the analysis, fixes and
+> testing here are done with it, and its usage limits are what most often pause the work. When a
+> limit is reached, development stops until it resets.
+>
+> Nothing is expected. If you would like to help keep it going, a small donation goes toward Claude
+> usage so work can continue instead of waiting. **Donate on Ko-fi: [ko-fi.com/dexyl](https://ko-fi.com/dexyl)**
+
 A fork of [VIctory](https://github.com/Marvisak/VIctory), a compatibility layer
 that runs an Xbox Series title natively on Windows from files the user supplies,
 by way of [avatarmanz/VIctory-7900XTX](https://github.com/avatarmanz/VIctory-7900XTX).
