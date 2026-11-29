@@ -3,7 +3,9 @@
 # -Safe         without the newer, faster ways (the first thing to try when something is wrong)
 # -RayTracing   the title's own ray-traced indirect light: lit interiors, about a third slower
 # -Fsr4K        PC FidelityFX 4.1.2 at 3840x2160 (quality, balanced or performance; Series X), from Belobug and DexNom
-# -Output       the title's output size (Series X): 2560x1440, 1920x1080, 1664x936 or 1280x720; with -Fsr4K, what FSR upscales to
+# -Output       the title's output size: 3840x2160, 2560x1440, 1920x1080, 1664x936 or 1280x720; with -Fsr4K, what FSR upscales to.
+#               On Series S it renders at 2/3 of it (3840x2160: 2560x1440); 1440p draws the interface large there, 4K does not
+# -Fsr          Series S: PC FidelityFX FSR 4.1.2 (from -FfxDir) instead of the title's own upscaler, at the title's sizes
 # -FfxDir       the folder with AMD's amd_fidelityfx_upscaler_dx12.dll for -Fsr4K (C:\FidelityFX)
 # -SkipIntro    skips the logo and intro movies (VICTORY_SKIP_BINK=1; from C-GDev, fxceless PR 613, via CuteBooty)
 # -FrameGen     AMD frame generation (2x): Series X with -Fsr4K; Series S on its own (the title's FidelityFX, PC build), from Vice-Tay 3236af66 after PastiiJay/klbf-lab 793c56c3;
@@ -33,6 +35,7 @@ param(
     [switch]$Ports,
     [switch]$NoPorts,
     [switch]$FrameGen,
+    [switch]$Fsr,
     [switch]$MaxFps,
     [switch]$SkipIntro
 )
@@ -115,6 +118,13 @@ if ($FrameGen -and -not $Fsr4K) {
     }
     $settings.VICTORY_OWN_UPSCALER = '0'; $settings.VICTORY_UPSCALER = '7'; $settings.VICTORY_FSR_HOST = '1'
     $settings.VICTORY_FIDELITYFX_DIR = $FfxDir; $settings.VICTORY_FRAMEGEN = '1'; $settings.VICTORY_FFX_FG_DIR = $FfxDir
+}
+if ($Fsr) {
+    if ($Console -ne 'series-s') { Write-Host '-Fsr is for Series S (Series X: -Fsr4K).'; exit 1 }
+    if (-not (Test-Path (Join-Path $FfxDir 'amd_fidelityfx_upscaler_dx12.dll'))) { Write-Host "No amd_fidelityfx_upscaler_dx12.dll in $FfxDir (-FfxDir)."; exit 1 }
+    # The title's FidelityFX upscaler (instead of its own) served by the PC build (FSR 4.1.2), as -FrameGen does, without it.
+    $settings.VICTORY_OWN_UPSCALER = '0'; $settings.VICTORY_UPSCALER = '7'; $settings.VICTORY_FSR_HOST = '1'
+    $settings.VICTORY_FIDELITYFX_DIR = $FfxDir
 }
 if ($Output -ne '') { $settings.VICTORY_OUTPUT = $Output }
 # Patch 1's ordering (each in-place indirect execution checked alone, after a full wait of the card)

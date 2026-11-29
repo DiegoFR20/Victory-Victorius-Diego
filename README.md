@@ -97,7 +97,7 @@ target\diag\victory.exe warm --used                     # pipelines earlier runs
   (`VICTORY_MAP_THREAD`); mimalloc (`VICTORY_ALLOC=system`: off); copies with known reach (`VICTORY_COPY_REACH`);
   refreshes of in-place buffers not holding mappings back (`VICTORY_MAP_IN_PLACE`); the streaming log
   (`stream.txt`; `VICTORY_DSTORAGE_LOG=''`: off). Each `=0` turns it off unless said otherwise.
-- Off unless asked: `-MaxFps`, `-FrameGen`, `-RayTracing`, `-Fsr4K`, `-Output`; the lighting patches
+- Off unless asked: `-MaxFps`, `-FrameGen`, `-RayTracing`, `-Fsr4K`, `-Fsr`, `-Output`; the lighting patches
   (`VICTORY_AMBIENT_SPECULAR`, `VICTORY_AMBIENT_OTHER` are 0); the frame-rate cap stays the title's 30.
 
 | Switch | What it does |
@@ -109,7 +109,8 @@ target\diag\victory.exe warm --used                     # pipelines earlier runs
 | `-FfxDir <folder>` | where AMD's DLLs are (default `C:\FidelityFX`): `amd_fidelityfx_upscaler_dx12.dll` for `-Fsr4K`; for `-FrameGen` also `amd_fidelityfx_framegeneration_dx12.dll` and `amd_fidelityfx_loader_dx12.dll`, all from the FSR SDK 2.4.0 release (GPUOpen-LibrariesAndSDKs/FidelityFX-SDK, `Kits/FidelityFX/signedbin`) |
 | `-FrameGen` | with `-Fsr4K`: AMD frame generation, 2x shown frames |
 | `-SkipIntro` | skips the logo and intro movies (`VICTORY_SKIP_BINK=1`; `all` skips looping menu movies too) |
-| `-Output <size>` | the title's output size (Series X): 3840x2160, 2560x1440, 1920x1080, 1664x936, 1280x720; with `-Fsr4K`, what FSR upscales to |
+| `-Output <size>` | the title's output size: 3840x2160, 2560x1440, 1920x1080, 1664x936, 1280x720; with `-Fsr4K`, what FSR upscales to. On Series S the title renders at 2/3 of it (4K: 2560x1440); use 4K there, 1440p draws the interface large |
+| `-Fsr` | Series S: PC FidelityFX FSR 4.1.2 (`-FfxDir`) instead of the title's own upscaler (`VICTORY_UPSCALER=7`, `VICTORY_FSR_HOST`). Seen running 2026-11-29: 1280x720 to 1920x1080 at the default output |
 | `-RenderScale 0.2-1` | the title's render size as a share of the output |
 | `-Sharpen 0-1` | sharpening of the shown frame |
 | `-RayTracing` | the title's ray-traced indirect light (about a third slower) |
