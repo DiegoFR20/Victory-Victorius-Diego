@@ -163,6 +163,22 @@ pub fn arena_2_code() -> Vec<u8> {
     0x8970_0000u64.to_le_bytes().to_vec()
 }
 
+/// +0x1d488a0: the title's render-target pool in 64 KiB pages, 0x1290 (297 MB)
+/// on Series S and 0x2c60 (710 MB) on Series X (`mov eax, 0x1290` is the
+/// Series S choice), kept at +0x75eaeb8. +0x2473e20 stops the title (`int3`
+/// at +0x2473e88) when a frame's targets need more: at 3840x2160 on Series
+/// S they needed 653 MB (2026-11-29).
+pub const RT_POOL_SERIES_S: Site = Site {
+    at: 0x1d488ac,
+    what: "Series S render-target pool",
+    bytes: &[0xb8, 0x90, 0x12, 0x00, 0x00], // mov eax, 0x1290
+};
+
+/// Series X's pool: `mov eax, 0x2c60`.
+pub fn rt_pool_code() -> Vec<u8> {
+    vec![0xb8, 0x60, 0x2c, 0x00, 0x00]
+}
+
 /// What goes at [`POOL_CHECK`]: `jmp +1` in place of `jbe +1`.
 pub fn pool_check_code() -> Vec<u8> {
     let mut c = POOL_CHECK.bytes[..8].to_vec();
@@ -328,6 +344,7 @@ pub unsafe fn apply_asked(base: usize, size: usize) {
         // committed by the title at start; pages it never touches take no RAM.
         if w * h > 1920 * 1080 {
             asked.push((&ARENA_2_SERIES_S, arena_2_code(), format!("{w}x{h}: 2,199 MB")));
+            asked.push((&RT_POOL_SERIES_S, rt_pool_code(), format!("{w}x{h}: 710 MB")));
         }
     }
     if let Some(s) = asked_render_scale() {
