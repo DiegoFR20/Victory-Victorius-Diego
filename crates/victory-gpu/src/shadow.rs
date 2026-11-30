@@ -853,15 +853,41 @@ pub(crate) fn stale_pages(most: usize, say: &mut dyn FnMut(&Shadow, usize, usize
 
 /// Copies of memory (from, to, bytes: apart), on several threads if they are
 /// many.
+/// Copies memory ranges, optionally parallelizing batches of small copies.
 pub(crate) fn copy_all(copies: Vec<(usize, usize, usize)>) {
+    const LARGE_COPY: usize = 4 << 20;
+    const SMALL_BATCH_MIN: usize = 1 << 20;
+    const SMALL_BATCH_RUNS: usize = 64;
+
+    static PARALLEL_SMALL: std::sync::OnceLock<bool> =
+        std::sync::OnceLock::new();
+
+    let parallel_small = *PARALLEL_SMALL.get_or_init(|| {
+        std::env::var_os("VICTORY_PARALLEL_SMALL_COPIES")
+            .is_some_and(|v| v == "1")
+    });
+
     let bytes: usize = copies.iter().map(|c| c.2).sum();
-    if bytes > 4 << 20 {
+
+    let many_small_copies =
+        parallel_small
+        && copies.len() >= SMALL_BATCH_RUNS
+        && bytes > SMALL_BATCH_MIN;
+
+    if bytes > LARGE_COPY || many_small_copies {
         wide(copy_jobs(copies));
         return;
     }
+
     for (src, dst, len) in copies {
-        // SAFETY: the caller's ranges.
-        unsafe { std::ptr::copy_nonoverlapping(src as *const u8, dst as *mut u8, len) };
+        // SAFETY: The caller provides valid, non-overlapping ranges.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                src as *const u8,
+                dst as *mut u8,
+                len,
+            );
+        }
     }
 }
 

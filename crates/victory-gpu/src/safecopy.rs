@@ -395,7 +395,10 @@ mod tests {
         assert!(on());
         let (a, b) = (Pages::new(1 << 16), Pages::new(1 << 16));
         a.fill();
-        for len in [0usize, 1, 3, 4, 8, 31, 64, 255, 4095, 4096, 4097, 60_000] {
+        for len in [ 0usize, 1, 3, 4, 7, 8, 9, 15, 16, 17,
+                31, 32, 33, 63, 64, 65, 100, 255,
+                513, 1023, 1024, 1025, 4095, 4096,
+                4097, 60_000,] {
             for (da, sa) in [(0usize, 0usize), (1, 0), (0, 3), (5, 2)] {
                 // SAFETY: inside the two allocations.
                 unsafe {
@@ -694,6 +697,9 @@ mod tests {
             assert!(!copy(b.0, a.0, b.1));
             assert!(copy(b.0, a.0, 4096));
             assert!(!copy(b.0, a.0.add(8191), 1));
+            assert!(!copy(b.0, a.0.add(4096 - 20), 40));
+            assert!(!copy(b.0, a.0.add(4096 - 3), 8));
+            assert!(copy(b.0, a.0.add(4096 - 40), 40));
             assert!(copy(b.0, a.0.add(8192), 4096));
             VirtualProtect(a.0.add(4096).cast(), 4096, PAGE_READWRITE, &mut old);
             VirtualFree(a.0.add(8192).cast(), 4096, MEM_DECOMMIT);

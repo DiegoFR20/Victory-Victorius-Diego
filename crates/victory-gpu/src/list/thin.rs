@@ -961,10 +961,20 @@ mod tests {
     /// again right after.
     #[test]
     fn a_target_is_the_one_at_the_call() {
-        let mut slot = [0x5256_5476u64, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+        let mut slot = [
+            0x5256_5476u64, 2, 3, 4, 5, 6, 7,
+            8, 9, 10, 11, 12, 13, 14, 15, 16,
+        ];
+
         let kept = record(slot.as_ptr() as u64);
+
         slot[1] = 99;
+
+        // The original changed, but the snapshot did not.
+        assert_eq!(slot[1], 99);
         assert_eq!(kept[1], 2);
+        assert_ne!(kept[1], slot[1]);
+
         assert_eq!(record(0), [0; RECORD]);
     }
 }

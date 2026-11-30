@@ -24,6 +24,8 @@ struct Arena {
     at: usize,
     /// Per block whether it is handed out.
     taken: Vec<bool>,
+    /// Per block: the first block and exact byte length of its allocation.
+    allocations: Vec<Option<(usize, usize)>>,
 }
 
 static ARENAS: Mutex<Vec<Arena>> = Mutex::new(Vec::new());
@@ -59,8 +61,8 @@ fn gap(taken: &[bool], n: usize) -> Option<usize> {
 /// pools are (copies then take only written pages).
 pub(crate) fn reserve(len: usize) -> Option<usize> {
     use windows_sys::Win32::System::Memory::{
-        MEM_ADDRESS_REQUIREMENTS, MEM_COMMIT, MEM_EXTENDED_PARAMETER, MEM_RESERVE, MemExtendedParameterAddressRequirements,
-        PAGE_READWRITE, VirtualAlloc2,
+        MEM_ADDRESS_REQUIREMENTS, MEM_COMMIT, MEM_EXTENDED_PARAMETER, MEM_RESERVE,
+        MemExtendedParameterAddressRequirements, PAGE_READWRITE, VirtualAlloc2,
     };
     const MEM_WRITE_WATCH: u32 = 0x20_0000;
     let mut requirements = MEM_ADDRESS_REQUIREMENTS {
@@ -94,20 +96,32 @@ impl Upload {
         }
         let n = len.max(1).div_ceil(BLOCK);
         let mut arenas = ARENAS.lock().unwrap_or_else(|e| e.into_inner());
-        let found = arenas.iter().enumerate().find_map(|(a, arena)| Some((a, gap(&arena.taken, n)?)));
+        let found = arenas
+            .iter()
+            .enumerate()
+            .find_map(|(a, arena)| Some((a, gap(&arena.taken, n)?)));
         let (a, first) = match found {
             Some(place) => place,
             None => {
                 let blocks = n.max(ARENA / BLOCK);
                 let at = reserve(blocks * BLOCK)?;
                 crate::shadow::register(at, at as u64, (blocks * BLOCK) as u64);
-                tracing::info!(at = format_args!("{at:#x}"), bytes = blocks * BLOCK, "memory for lists' uploads, where shaders reach it by address");
-                arenas.push(Arena { at, taken: vec![false; blocks] });
+                tracing::info!(
+                    at = format_args!("{at:#x}"),
+                    bytes = blocks * BLOCK,
+                    "memory for lists' uploads, where shaders reach it by address"
+                );
+                arenas.push(Arena {
+                    at,
+                    taken: vec![false; blocks],
+                    allocations: vec![None; blocks],
+                });
                 (arenas.len() - 1, 0)
             }
         };
         let arena = &mut arenas[a];
         arena.taken[first..first + n].fill(true);
+        arena.allocations[first..first + n].fill(Some((first, len)));
         let at = arena.at + first * BLOCK;
         // SAFETY: the blocks are the arena's and nobody else's now.
         unsafe { std::ptr::write_bytes(at as *mut u8, 0, len) };
@@ -124,23 +138,43 @@ impl Upload {
 
 impl Drop for Upload {
     fn drop(&mut self) {
-        let Kind::Low(at, len) = self.0 else { return };
+        let Kind::Low(at, len) = self.0 else {
+            return;
+        };
+
         let mut arenas = ARENAS.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(arena) = arenas.iter_mut().find(|a| (a.at..a.at + a.taken.len() * BLOCK).contains(&at)) {
+
+        if let Some(arena) = arenas
+            .iter_mut()
+            .find(|a| (a.at..a.at + a.taken.len() * BLOCK).contains(&at))
+        {
             let first = (at - arena.at) / BLOCK;
-            arena.taken[first..first + len.max(1).div_ceil(BLOCK)].fill(false);
+            let n = len.max(1).div_ceil(BLOCK);
+
+            arena.allocations[first..first + n].fill(None);
+            arena.taken[first..first + n].fill(false);
         }
     }
 }
 
 /// The block handed out that holds `address`: its start and bytes (whole
 /// [`BLOCK`]s).
+/// The allocation containing `address`: its start and exact byte length.
 pub(crate) fn block(address: usize) -> Option<(usize, usize)> {
     let arenas = ARENAS.lock().unwrap_or_else(|e| e.into_inner());
-    let arena = arenas.iter().find(|a| (a.at..a.at + a.taken.len() * BLOCK).contains(&address))?;
-    let first = (address - arena.at) / BLOCK;
-    let n = arena.taken[first..].iter().take_while(|t| **t).count();
-    (n > 0).then_some((arena.at + first * BLOCK, n * BLOCK))
+
+    let arena = arenas
+        .iter()
+        .find(|a| (a.at..a.at + a.taken.len() * BLOCK).contains(&address))?;
+
+    let index = (address - arena.at) / BLOCK;
+
+    let (first, len) = arena.allocations[index]?;
+
+    let start = arena.at + first * BLOCK;
+    let end = start.checked_add(len)?;
+
+    (address < end).then_some((start, len))
 }
 
 #[cfg(test)]
@@ -161,7 +195,11 @@ mod tests {
         // zeroed either way).
         let mut c = Upload::new(100).unwrap();
         // SAFETY: as above.
-        assert!(unsafe { std::slice::from_raw_parts(c.start(), 100) }.iter().all(|&x| x == 0));
+        assert!(
+            unsafe { std::slice::from_raw_parts(c.start(), 100) }
+                .iter()
+                .all(|&x| x == 0)
+        );
         // More than an arena.
         let mut d = Upload::new(ARENA + 1).unwrap();
         // SAFETY: the bytes were handed out.
@@ -174,5 +212,40 @@ mod tests {
         assert_eq!(gap(&[true, false, true, false, false, true], 1), Some(1));
         assert_eq!(gap(&[true, false, true, false, false, true], 2), Some(3));
         assert_eq!(gap(&[true, false, true, false, false, true], 3), None);
+    }
+
+    #[test]
+    fn block_returns_exact_allocation() {
+        let mut a = Upload::new(100).unwrap();
+        let mut b = Upload::new(BLOCK + 1).unwrap();
+
+        let pa = a.start() as usize;
+        let pb = b.start() as usize;
+
+        assert_eq!(block(pa), Some((pa, 100)));
+        assert_eq!(block(pa + 50), Some((pa, 100)));
+
+        assert_eq!(block(pb), Some((pb, BLOCK + 1)));
+        assert_eq!(block(pb + BLOCK), Some((pb, BLOCK + 1)));
+
+        // Bytes outside the requested allocation are not exposed.
+        assert_eq!(block(pa + 100), None);
+        assert_eq!(block(pb + BLOCK + 1), None);
+    }
+
+    #[test]
+    fn reused_allocation_has_correct_metadata() {
+        let mut a = Upload::new(128).unwrap();
+        let address = a.start() as usize;
+
+        assert_eq!(block(address), Some((address, 128)));
+
+        drop(a);
+
+        let mut b = Upload::new(256).unwrap();
+        let reused = b.start() as usize;
+
+        assert_eq!(block(reused), Some((reused, 256)));
+        assert_eq!(block(reused + 128), Some((reused, 256)));
     }
 }

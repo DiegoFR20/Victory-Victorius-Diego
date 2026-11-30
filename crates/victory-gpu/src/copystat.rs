@@ -846,6 +846,12 @@ fn log_memory() {
             pool[2].load(Relaxed),
             mb(crate::shadow::window_pool_bytes()),
         );
+        let idle_bytes = crate::shadow::window_pool_bytes();
+
+        tracing::info!(
+            idle_mb = idle_bytes >> 20,
+            "window pool idle memory"
+        );
     }
     tracing::info!(
         "memory: {:.0} MB private ({:.0} MB of it in memory; the PC has {:.0} MB free and {:.0} MB \
