@@ -1,413 +1,104 @@
-# VIctory on an RX 9070 XT (randomguy12000's copy)
+# VIctory — Diego Development Fork
 
-> [!NOTE]
-> **PROGRESS HAS BEEN HALTED DUE TO CLAUDE LIMIT BEING REACHED, RESETS FRIDAY 1PM AEDT GMT+11. IF YOU WOULD LIKE TO HELP KEEP PROGRESS GOING DONATE BELOW**
-> **This project depends heavily on Claude (Anthropic's AI).** Most of the analysis, fixes and
-> testing here are done with it, and its usage limits are what most often pause the work. When a
-> limit is reached, development stops until it resets.
->
-> Nothing is expected. If you would like to help keep it going, a small donation goes toward Claude
-> usage so work can continue instead of waiting. **Donate on Ko-fi: [ko-fi.com/dexyl](https://ko-fi.com/dexyl)**
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
+[![Status: Experimental](https://img.shields.io/badge/Status-Experimental-orange.svg)](#project-status)
 
-A fork of [VIctory](https://github.com/Marvisak/VIctory), a compatibility layer
-that runs an Xbox Series title natively on Windows from files the user supplies,
-by way of [avatarmanz/VIctory-7900XTX](https://github.com/avatarmanz/VIctory-7900XTX).
-This copy is tuned on an **AMD RX 9070 XT (RDNA 4), Ryzen 7 9800X3D, 32 GB RAM**.
-The goal is a steady 30 frames a second in the world. It is not there yet.
+An independent development fork of **[VIctorious](https://github.com/randomguy12000/VIctorious)**, built on **[VIctory](https://github.com/Marvisak/VIctory)**. The project explores compatibility, stability and performance of an Xbox Series title on Windows, focusing on **CPU/GPU synchronization, memory management, command submission, diagnostics, and rendering correctness**.
 
-**This repository contains no game files, code or assets.** You need your own
-copy of the game. It is not affiliated with or endorsed by the game's developer
-or publisher.
+> **Independent project.** This repository is not affiliated with or endorsed by the upstream maintainers, Microsoft, Rockstar Games, or Take-Two Interactive. It does not provide game executables, game assets, console firmware, encryption keys, or other copyrighted game material. Users are responsible for obtaining and using their own files lawfully.
 
-## Where it stands (2026-11-28)
+## Project status
 
-Can play around 30fps with some drops without frame gen. results are constantly changing
-due constantly adding and attempting to improve performance and Visuals.
+**Experimental / work in progress.** The active development branch is [`perf/rx9070-memory-streaming`](https://github.com/DiegoFR20/Victory-Victorius-Diego/tree/perf/rx9070-memory-streaming). This fork currently concentrates on correctness and measurable performance improvements. There are **no independently verified FPS or memory benchmarks for Diego's changes yet**.
 
-One machine: Windows 11, Ryzen 7 9800X3D, 32 GB RAM (page file raised to ~80 GB),
-RX 9070 XT. Series S profile, driving in the world, ~4,000-7,000 draws a frame:
+For the hardware configuration, performance measurements, launch options, known rendering issues, and ongoing work inherited from the upstream fork, see [VIctorious](https://github.com/randomguy12000/VIctorious). Those measurements are **upstream results**, not benchmarks from this fork.
 
-| Settings | Frame time | Notes |
-|---|---|---|
-| `-Console series-s -Ports` (THIN on, the default) | ~33.6 ms on average while driving, at the 30 fps cap much of the time; slowest tenth ~35 ms | lamps can flicker, trees can pop |
-| `-Console series-s` (THIN on, no `-Ports`) | ~43 ms (~23 fps) | lights stable |
-| Either, before THIN was on | ~48-50 ms | |
-| Series X `-Fsr4K quality -Ports` | ~60 ms (15-17 fps) | sharper picture, heavier |
+## Changes developed in this fork
 
-Long sessions (Series S, `-Ports`, same machine):
+The following changes have been worked on in the local development line; consult the Git history for the authoritative list of committed changes:
 
-| Run | Length | Frame time early → late | Free RAM late | Notes |
-|---|---|---|---|---|
-| 2026-11-27, before the fixes below | 43 min | ~35-47 ms → ~54-89 ms (preparing ~25-34 → ~40-65 ms) | 0.2-0.6 GB | process heap 2.6 → 11.4 GB; over 500,000 title textures alive; the once-a-second texture sweep grew to 313 ms; audio dropped out as it slowed |
-| 2026-11-28, hosted-only walk | 11 min | ~33-44 ms | 0.3 GB | 166,000 title textures alive; 8.6 GB of host textures on the card, ~2.7 GB of them for memory the title had unmapped; 9.3 GB of the PC's memory shared with the card |
-| 2026-11-28, plus the dead-texture sweep | 14 min | ~33-40 ms → ~44-54 ms | 0.1-0.5 GB | 113,000 host copies (11.4 GB) let go as their memory was unmapped; host textures on the card ~4.5-5 GB instead of 8.6 GB |
+- **GPU upload allocation metadata** — track each upload's exact start and length in the low-address arenas, so adjacent allocations cannot be mistaken for one allocation by `upload::block()`.
+- **Upload regression tests** — cover allocation boundaries, interior addresses, zero-initialization on reuse, and block allocation behavior. The four upload unit tests passed locally.
+- **Command-recording test improvement** — verify that a copied render-target descriptor remains unchanged when the original data is modified (`list/thin.rs`).
+- **Memory diagnostics** — expose idle window-pool memory through existing diagnostics, without changing the allocation policy.
+- **Code maintenance** — replace unnecessary `drop()` calls on `Copy` return values with explicit ignored results where applied.
 
-None of these runs crashed: each ended with the window closed by hand.
+These are **correctness, diagnostic, and maintenance changes**. No FPS improvement is claimed without a repeatable comparison.
 
-What is known to be wrong:
+## Current investigation priorities
 
-- A little geometry flicker remains (characters' clothing, single frames).
-- With `-Ports`, lamp-lit rooms can flicker and trees and palms can pop for a few
-  frames (patch 1's ordering is off: on, it cost the card ~36 ms a frame).
-- Textures of roads and buildings can be late or black while the title streams.
-- The Series S profile with 1440p output draws the interface large; use 4K output.
-- Frame generation (`-FrameGen`) doubles the shown frames but flickers at today's
-  real frame rate; best left off until the real rate is near 30.
+| Area | Question | Evidence needed |
+| --- | --- | --- |
+| RAM and long sessions | Which resources remain allocated as frame times worsen? | Process memory, live texture counts, pool occupancy, frame-time history |
+| CPU/GPU scheduling | Where are frames blocked: translation, submission, GPU fences, or copy-back? | Frame timeline, waits, submission timings |
+| Upload arenas | How much memory is committed versus requested? | Allocated blocks, requested bytes, free spans |
+| Small copies and write-watch | Can repeated copy and page-tracking work be reduced safely? | A/B benchmarks and regression tests |
 
-## How to run it
+Experimental optimizations should be isolated, measurable and reversible.
 
-You need Windows 10/11 x64, a CPU with AVX2, a Direct3D 12 GPU with shader
-model 6.6 and mesh shaders, Rust (the toolchain is pinned), the MSVC build
-tools, and your own dump of the title.
+## Requirements
+
+- Windows 10/11 x64
+- CPU with AVX2 support
+- Direct3D 12-capable GPU supporting Shader Model 6.6 and mesh shaders
+- Rust toolchain specified by [`rust-toolchain.toml`](rust-toolchain.toml)
+- Visual Studio C++ build tools (MSVC)
+- User-supplied, lawfully obtained title files; **not included** in this repository
+
+The inherited setup and renderer options were developed and tested primarily for AMD GPUs, especially the RX 9070 XT. Compatibility and performance on other hardware are not guaranteed.
+
+## Build and run
+
+Clone the active branch:
 
 ```powershell
-git clone https://github.com/randomguy12000/VIctorious -b 7900-base VIctory7900
-cd VIctory7900
-copy victory.example.toml victory.toml      # then set your paths, outside this folder
+git clone --branch perf/rx9070-memory-streaming https://github.com/DiegoFR20/Victory-Victorius-Diego.git
+cd Victory-Victorius-Diego
+Copy-Item victory.example.toml victory.toml
+```
+
+Edit `victory.toml` to point to your own files **outside the repository**. Then build:
+
+```powershell
 cargo build --locked --profile diag -p victory --features diagnostics
 ```
 
-Then, from a normal (not administrator) PowerShell window:
+Run from a non-administrator PowerShell session, following the inherited launcher conventions:
 
 ```powershell
-cd <the folder>
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
-# Fastest today (32 GB RAM): Series S profile with the renderer patches
-scripts\play.ps1 -Exe <path of your copy's executable> -Console series-s -Ports
-# Lights without flicker, a little slower
-scripts\play.ps1 -Exe <path of your copy's executable> -Console series-s
-# Series X with PC FSR 4.1.2 to 4K (needs the AMD DLLs below)
-scripts\play.ps1 -Exe <path of your copy's executable> -Fsr4K quality -Ports
+.\scripts\play.ps1 -Exe 'C:\path\to\your\game.exe' -Console series-s
 ```
 
-Add `*> play.txt` to keep the log. If `cargo build` fails, do not start the game:
-the script would run the previous build. Turn the network off before the game runs.
+For alternative modes, `-Ports`, upscaling, diagnostics, known limitations and other environment switches, see the [upstream VIctorious README](https://github.com/randomguy12000/VIctorious). Some settings trade visual correctness for performance; they should not be assumed safe for every build or GPU. **Do not run an old executable if the build fails.**
 
-Before the first run, ahead of time (both can be stopped and go on later):
+## Testing and diagnostics
 
 ```powershell
-target\diag\victory.exe shaders <the shader archives>   # every shader translated, minutes
-target\diag\victory.exe warm --used                     # pipelines earlier runs drew with, for a new driver or build
+cargo test -p victory-gpu --lib upload::tests -- --nocapture
+cargo test -p victory-gpu --lib
+cargo xtask policy
 ```
 
-### `scripts\play.ps1` switches
+For the project-wide test suite and benchmarking procedures, follow the upstream documentation and the checked-in tooling. Keep detailed gameplay logs, dumps, private paths, and proprietary assets out of Git.
 
-**Current defaults** (what the plain command runs; each line says how to turn it off or on):
+## Upstream projects and attribution
 
-- On: renderer patches 1, 5 and 6 (`-NoPorts`: off); the title's memory read in place
-  (`VICTORY_INPLACE`, `VICTORY_PORT_ALL`); windows of title memory in card memory (`VICTORY_WINDOWS_BAR_MB=3584`);
-  lists written down and translated by our threads (`VICTORY_THIN`).
-- On since 2026-11-29: page mappings in their queue's order (`VICTORY_MAP_IN_LINE`), on a thread of their own
-  (`VICTORY_MAP_THREAD`); mimalloc (`VICTORY_ALLOC=system`: off); copies with known reach (`VICTORY_COPY_REACH`);
-  refreshes of in-place buffers not holding mappings back (`VICTORY_MAP_IN_PLACE`); the streaming log
-  (`stream.txt`; `VICTORY_DSTORAGE_LOG=''`: off). Each `=0` turns it off unless said otherwise.
-- Off unless asked: `-MaxFps`, `-FrameGen`, `-RayTracing`, `-Fsr4K`, `-Fsr`, `-Output`; the lighting patches
-  (`VICTORY_AMBIENT_SPECULAR`, `VICTORY_AMBIENT_OTHER` are 0); the frame-rate cap stays the title's 30.
+This repository continues a substantial body of work by the original VIctory developers and many downstream contributors. **The upstream commit history, copyright notices and license remain authoritative.** Key references include:
 
-| Switch | What it does |
-|---|---|
-| `-Exe <path>` | your copy's executable (required) |
-| `-Console series-x\|series-s` | the console the title takes this PC for. `series-s` needs less memory (32 GB PCs) and lays the interface plane over the game |
-| `-NoPorts` | leaves out renderer patches 1, 5 and 6, which are on by default: the title's constants and constant buffers read in place, the write guards' lock shared. Faster; patch 1's ordering is left off (see above) |
-| `-Fsr4K quality\|balanced\|performance` | PC FidelityFX FSR 4.1.2 upscaling to 3840x2160 (Series X only) |
-| `-FfxDir <folder>` | where AMD's DLLs are (default `C:\FidelityFX`): `amd_fidelityfx_upscaler_dx12.dll` for `-Fsr4K`; for `-FrameGen` also `amd_fidelityfx_framegeneration_dx12.dll` and `amd_fidelityfx_loader_dx12.dll`, all from the FSR SDK 2.4.0 release (GPUOpen-LibrariesAndSDKs/FidelityFX-SDK, `Kits/FidelityFX/signedbin`) |
-| `-FrameGen` | with `-Fsr4K`: AMD frame generation, 2x shown frames |
-| `-SkipIntro` | skips the logo and intro movies (`VICTORY_SKIP_BINK=1`; `all` skips looping menu movies too) |
-| `-Output <size>` | the title's output size: 3840x2160, 2560x1440, 1920x1080, 1664x936, 1280x720; with `-Fsr4K`, what FSR upscales to. On Series S the title renders at 2/3 of it (4K: 2560x1440); use 4K there, 1440p draws the interface large |
-| (render-target pool with `-Output` above 1080p) | Series S: Series X's 710 MB | the title's render-target pool is 297 MB on Series S and 710 MB on Series X (+0x1d488a0); at 4K on Series S a frame's targets needed 653 MB and the title stopped (+0x2473e88, 2026-11-29). Above 1080p, Series S takes Series X's |
-| (arena 2 with `-Output` above 1080p) | Series S: Series X's size | the title sizes its memory arenas per console from one table (+0x6186250); arena 2, which its render-target memory and its `XMemAlloc` hook draw on, is 1,277 MB on Series S and 2,199 MB on Series X. Series S at 4K ran out of it (the title's stop at +0x2219650, 2026-11-29). With `-Output` above 1080p, Series S's entry is given Series X's size; pages the title never touches take no RAM |
-| (`VICTORY_BIG_FROM_OURS`) | with `-Output` | committed resources of 8 MiB or more take their memory from ours, not the title's allocator, whose pool for screen-sized targets fits only its console's own output (Series S at 1440p and 4K stopped on purpose at the back buffer, 2026-11-29). `0`: never; `1`: always |
-| `-Fsr` | Series S: PC FidelityFX FSR 4.1.2 (`-FfxDir`) instead of the title's own upscaler (`VICTORY_UPSCALER=7`, `VICTORY_FSR_HOST`). Seen running 2026-11-29: 1280x720 to 1920x1080 at the default output |
-| `-RenderScale 0.2-1` | the title's render size as a share of the output |
-| `-Sharpen 0-1` | sharpening of the shown frame |
-| `-RayTracing` | the title's ray-traced indirect light (about a third slower) |
-| `-Safe` | without the newer, faster ways: the first thing to try when something is wrong |
-| `-MaxFps` | VIctory-Hydra's Max-FPS level of detail (`VICTORY_LOD_SCALE=0.25`, `VICTORY_SMALL_CULL=3.5`, `VICTORY_VEHICLE_LOD_BIAS=1.5`): objects turn plainer sooner and small distant ones are left out, so fewer are drawn and streamed. Off by default: things in the distance look simpler and may pop in closer |
-| `-Build diag\|release` | which build to start (`diag`, the default, is the one measured) |
-| `-More @{NAME='value'}` | any other `VICTORY_...` setting, e.g. `-More @{VICTORY_THIN='0'}` |
+- [Marvisak/VIctory](https://github.com/Marvisak/VIctory) — original project
+- [fxceless/victory-fork](https://github.com/fxceless/victory-fork) — major downstream development
+- [avatarmanz/VIctory-7900XTX](https://github.com/avatarmanz/VIctory-7900XTX) — AMD-related development lineage
+- [randomguy12000/VIctorious](https://github.com/randomguy12000/VIctorious) — direct reference and base for this development line
+- [trustno1-coder/VIctory-NVIDIA](https://github.com/trustno1-coder/VIctory-NVIDIA) — external research/reference; listing it here **does not imply code was incorporated**
 
-The title caps itself at 30 frames a second (its own setting; menus and videos run a flat
-33.3 ms), so frames that finish sooner wait: that is the headroom. `VICTORY_FRAME_INTERVAL_MS`
-changes the cap (16.667 for 60; 0 for none); left unset, the title's 30 stays.
+Please consult the upstream README and its acknowledgements for the full contributor lineage. When porting a change from another fork, record its source repository and commit in the corresponding Git commit message.
 
-Alt+Enter or F11 switches borderless full screen. The frame rate, VRAM, RAM and run
-time are drawn in the corners of the picture; **F3 hides and shows them**
-(`VICTORY_FPS_COUNTER=0`: never drawn).
+## License and third-party assets
 
-### Settings added in this copy (for `-More`)
+The software is distributed under the upstream **GNU General Public License, version 3**; see [`LICENSE`](LICENSE), the copyright headers, and relevant upstream notices. Keep existing copyright and attribution statements intact when redistributing modified source.
 
-| Setting | Default | What it does |
-|---|---|---|
-| `VICTORY_THIN` | 1 (play.ps1) | list calls written down on the title's threads, translated by threads of ours (~20 % shorter frames) |
-| `VICTORY_MAP_DRAIN` | on | the title's queue page mappings wait for the lists submitted before them (THIN's stretched geometry) |
-| `VICTORY_PORT_CONSTANTS_ORDER` | 0 with `-Ports` | 1: patch 1's in-place indirect arguments checked one by one (lights and trees right, the card ~36 ms slower a frame) |
-| `VICTORY_TABLE_BATCH` | 1 (play.ps1) | a table's descriptor copies in one driver call |
-| `VICTORY_FIND_BY_RANGE` | 1 (play.ps1) | buffer lookups forgotten only where buffers changed |
-| `VICTORY_SYNC_AT_SUBMIT` | 1 (play.ps1) | the descriptor records round a submission waits for is asked for when the title submits it, not when it is prepared |
-| `VICTORY_CARD_BUFFERS_MIN_KB` | 64 (play.ps1; 4 MB on a 16 GB card without it) | title buffers of that size and more copied to the card and compared there, not on the CPU (the method from fxceless/victory-fork, the KiB setting after its c36971b2; trustno1-coder/victory-nvidia uses 1 MB). At 1 MB: the sending thread's snapshots 4.0 → 1.6 ms a frame; at 64 KiB: 0, 3,426 copies (802 MB) on the card, frames mean 36.8 → 33.6 ms, slowest tenth 38.6 → 35.0 |
-| `VICTORY_FRAMEGEN`, `VICTORY_FFX_FG_DIR` | off | what `-FrameGen` sets |
-| `VICTORY_LAZY_HOSTS`, `VICTORY_LIST_SIZES`, `VICTORY_UPLOAD_POOL_MB` | on, on, 512 | command and upload memory reused instead of made anew |
-| `VICTORY_WIDE_THREADS` | 4 | threads that copy title memory for a submission (1-15) |
-| `VICTORY_WINDOW_POOL_MB` | 1024 | buffers of windows of title memory let go are kept for the next window of the same size (in the card's memory or the PC's), instead of going back to the uploads' pool or being let go: in a 16-minute Series S run the windows alive held about 3.2 GB while 8 GB were made and let go, the driver kept their blocks committed, and the PC's free memory fell from 1.8 GB to under 0.2 GB (12 fps, audio lagging at 16 minutes). `0`: as before |
-| `VICTORY_PORT_ALL`, `VICTORY_PORT_ALL_MB` | 1, 8192 (play.ps1) | renderer port 1's way for all the title's view memory, not only its 32-bit graphics heap: title buffers and windows in the page pool are buffers placed in a host heap opened through a view of ours of the same pages, so the card reads and writes the title's bytes and no host copy is kept, brought up to date, sent or fetched back (in the stutters 65-100 MB and 12-16 ms a frame of copying, ~3.9 GB of host copies); up to that many MB in place at once. Not yet tested in play |
-| `VICTORY_FSR_HOST` | with `-FrameGen` on Series S | the title's own FidelityFX calls served by the PC build (FSR 4.1.2) without the Series X 4K profile, so frame generation runs on Series S (`VICTORY_UPSCALER=7` makes the title pick FidelityFX). Not yet tested in play |
-| `VICTORY_TEXTURE_ORDER` | on | textures picked by index are handed out by what the picture needs first: never shown, newest first; then those with more of their levels arrived; then those waiting for their memory; looks again at textures uploaded already last (they went first, so in a drive into a new place textures never shown waited behind them). `0`: as before |
-| `VICTORY_MAP_TEXTURES` | on | with `VICTORY_MAP_PRECISE`: a page mapping that only textures in the line read (their detiling when prepared) does not wait for the line; those textures are detiled at once from the memory before the mapping, and the mapping goes ahead. Buffer copies, fills and unknown work still hold it back. On Series X the drains were back at 0.3-0.7 a frame and cars vanished again (2026-11-28). `0`: as before |
-| `VICTORY_MAP_IN_LINE` | on | the title's page mappings (textures streamed into its tiled memory) return at once and are done in their queue's order, as on the console, instead of the title's streaming thread waiting for every submission before them to be prepared. A profile (2026-11-29, Series S) had that thread stand 56 % of its time in that wait and the wait for lists to be translated before it, while finished reads went unnoticed for 35-150 ms; with this on it sent 51 batches of reads a second against 33 (250 MB/s against 196) and textures came within a frame of their view's write on average, at about 2 frames a second less while the line's own thread did the mappings. `0`: the drain, as before |
-| `VICTORY_MAP_THREAD` | on | those mappings are done by a thread of their own (`victory-mapper`), not by the thread that prepares and sends the frame (0.41 s of its every second went into them), and never under the line's lock (a stop there was ended by the title's watchdog). What the line prepares next waits for them only where it reads memory they still change; a queue's signal waits for all of them. Series S drive, 2026-11-29: 26.8 frames a second against 25.1 before the mappings went in line (2 of 43 five-second spans under 20 against 5 of 27), 54.6 batches of reads a second against 32.7, 253 MB/s against 196. `0`: by the line's thread |
-| `VICTORY_COPY_REACH` | on | the title's memory-to-memory copies done on the CPU are buffer copies whose reach is known, instead of a step of ours that may write anywhere: while one of those was in the line every page mapping had to wait for it (`VICTORY_MAP_DRAIN`). A copy onto itself stays as before. The mapping summary also says per frame what held mappings back (lists not translated yet, or the kind of step that reached the memory). `0`: as before |
-| `VICTORY_ALLOC` | mimalloc | `system`: our allocations from the process heap, as before. mimalloc gives memory back that the process heap kept (sley's runs on a 32 GB PC: 21.2 against 24.0 GB in use at 6.5 minutes, 3.8 against 1.8 GB free). From Spaghetih/victory-sley-fork 9597deb |
-| `VICTORY_MEMORY_CARD_MB` | 8192 on a 12 GB+ card with 32 GB of RAM or less, else 4096 | how much title memory read by address (ray tracing's structures and the like) goes on the card before the rest goes to the PC's memory; each placement still checks the card's room. From DoubleGhosty/cool_fox fc4ab99 (fabian-wolf09) |
-| `VICTORY_LOD_SCALE`, `VICTORY_SMALL_CULL`, `VICTORY_VEHICLE_LOD_BIAS` | the title's own | the title's level-of-detail distance scale (0.05-1, or `low` 0.25, `med` 0.35, `high` 0.5), small-object cull threshold (0.25-16; higher culls more) and vehicle LOD bias (-2 to 4), each patched where its settings code stores it (left alone where the bytes differ). From ToLIManl/VIctory-Hydra ecbd78b; `-MaxFps` sets all three |
-| `VICTORY_DSTORAGE_LOG` | `stream.txt` (play.ps1) | the streaming log: each DirectStorage read's times (queued, submitted, started, finished), when the title saw it done, and each second's cost of page mappings. A run of 2026-11-28 showed the reads themselves fast (median under 1 ms, 99th percentile 8 ms, about 1 of 16 workers busy) and the title's mapping calls costing 0.17 s a second on average, 0.6-0.9 s in the worst seconds. `-More @{VICTORY_DSTORAGE_LOG=''}`: none |
-| `VICTORY_INPLACE` | 1 (play.ps1) | windows of title memory in the title's private memory read where they are (a host heap opened on them), not copied; page-pool memory is copied as before |
-| `VICTORY_WINDOWS_BAR_MB` | 3584 (play.ps1) | windows of title memory (host copies shaders read) kept in the card's memory and written through the resizable BAR, not in the PC's memory: on a 32 GB PC the free memory fell from 1.8 GB a minute in to under 0.2 GB at 16 minutes (12 fps, audio lagging) with about 3 GB of windows in the PC's memory and 7 GB of the card unused |
-| `VICTORY_AMBIENT_SPECULAR` | 0 in play.ps1 (1 in the code, with `VICTORY_AMBIENT`) | share of the ambient stand-in's estimate written as the reflections the passes below leave; `0`: the title's own (sky-blue grain and clouds on floors indoors, glass mirroring the sky) |
-| `VICTORY_AMBIENT_OTHER` | off in play.ps1 (on in the code, with `VICTORY_AMBIENT`) | `0`: the resolve's other packed light is left as the title writes it (by day up to ~90 times the room's light: colours bleached) |
+Some repository files may have separate provenance or redistribution limitations. In particular, consult [`docs/asset-policy.md`](docs/asset-policy.md) where present and review third-party binary assets individually before public redistribution. A software license does not automatically authorize redistributing game files or separately licensed assets.
 
-### Measuring
+## Contributing and reporting issues
 
-- `VICTORY_AB='<seconds>,<SWITCH>[,<SWITCH>..]'`: switches turned on and off in
-  turn while the title runs; each phase's frame times are in the log
-  (`victory_gpu::ab`). One run compares like with like.
-- `VICTORY_TIMELINE='<s>[+<s>..],<frames>,<file.json>'`: a timeline of a few
-  frames, with a `.txt` beside it naming the chain of work each frame waited on.
-- `VICTORY_PROFILE='<from s>,<to s>,<ms>,<file>'`: a sampling profile of every
-  thread.
-
-Commands, debugging switches and upstream's own description:
-[docs/README-fxceless.md](docs/README-fxceless.md). Every `VICTORY_...` switch is
-described in a comment where it is read.
-
-## What this builds on
-
-This copy starts from [avatarmanz/VIctory-7900XTX](https://github.com/avatarmanz/VIctory-7900XTX)
-(itself from [fxceless/victory-fork](https://github.com/fxceless/victory-fork) and
-[VIctory](https://github.com/Marvisak/VIctory)), which already translates list calls on threads of its
-own, prepares submissions on a thread of its own, sends them ahead without waiting for the card, copies
-what shaders wrote back beside the write guards, and uploads textures on a copy queue of their own. Its
-README has the 7900 XTX measurements and the reasons, and [docs/findings.md](docs/findings.md) here
-keeps them. Everything below is what this copy changed on top, measured on the RX 9070 XT.
-
-## Changes in this copy (randomguy12000, RX 9070 XT, 32 GB)
-
-- AMD's shader compiler (RDNA4) no longer crashes on size queries: Belobug's PR #324 and
-  randomguy12000/VIctorious' separate handle for `getDimensions`.
-- Series S (`scripts\play.ps1 -Console series-s`): the interface plane laid over the game
-  (`VICTORY_COMPOSE`), the title's own upscaler, card room for textures; from
-  randomguy12000/VIctorious, ported there from trustno1-coder/VIctory-NVIDIA (fxceless PR #1189).
-- Render scale and the title's own upscaler (`-RenderScale`, `VICTORY_RENDER_SCALE`,
-  `VICTORY_OWN_UPSCALER`) and the watchdog patch (`VICTORY_NO_WATCHDOG`): trustno1-coder,
-  vitutu1/victory-perf and ZigZagBoi1/ScarlettPort, via randomguy12000/VIctorious.
-- Sharpening of the shown frame (`-Sharpen`, `VICTORY_SHARPEN`), from randomguy12000/VIctorious.
-- A submitted list's host side is not replaced until the list's reset (`VICTORY_LAZY_HOSTS=0`:
-  as before): fewer host lists alive, less command memory.
-- Borderless fullscreen on Alt+Enter or F11, and the frame rate, memory and run time drawn on
-  the picture (`VICTORY_FPS_COUNTER=0`: none), from randomguy12000/VIctorious.
-- Idle host lists are kept by size (`VICTORY_LIST_SIZES=0`: one pool): a recording takes the idle list
-  that fits it best, only 64 large ones wait idle (`VICTORY_BIG_IDLE`, `VICTORY_BIG_WORDS`),
-  and a full pool lets its largest go first: the driver's command memory stops growing to the
-  largest recording in every list.
-- Lists' upload buffers made by size class, and host copies' buffers by size, kept for the next
-  ones (`VICTORY_UPLOAD_POOL_MB`, 512; 0: off; after randomguy12000/VIctorious' `VICTORY_BUFFER_POOL`)
-  instead of made new every time; `VICTORY_THIN` left off in `scripts\play.ps1`
-  (single frames of stretched geometry with it on, on the RX 9070 XT).
-- PC FidelityFX FSR 4.1.2 to 4K (`scripts\play.ps1 -Fsr4K quality|balanced|performance`), Belobug's
-  port (cd8dfc0) of DexNom/VIctory ab34a8b2.
-- Patch 1's ordering in batches that end at every barrier and value wait of the title's
-  (`VICTORY_PORT_BATCH_AT_SYNC=1`, off: tried once, the batches ended at nearly every execution and
-  their memory ran the card past its budget; used with `VICTORY_PORT_CONSTANTS_ORDER=1` and
-  `VICTORY_PORT_CONSTANTS_ORDER_ALONE=0`): batches that ended only after a known buffer writer still
-  let trees and cars drop out, here as in upstream's run pop-15; every in-place execution (2,400-4,600
-  a frame) is a single record without a count, so batches take all of them.
-- The texture sweep and the memory lines walk only the textures that were given a host copy
-  (`VICTORY_HOSTED_WALK=0`: all, as before): over a 43-minute run the title had more than 500,000
-  textures alive, and walking all of them each second under the lock the title needs to make and free
-  textures grew to 313 ms at a time while the frame went from about 35 to about 88 ms.
-- Precise page-mapping drain (`VICTORY_MAP_PRECISE=1`, on in play.ps1, A/B-able): a page-mapping call drains the line only if a submission waiting in it may read or
-  write the mapped memory when it is prepared (by the lists' steps: refreshes, copies, fills, textures;
-  work of unknown reach counts). Otherwise the line is held still (what is being prepared ends, nothing
-  begins), the mapping is done, and the line goes on. In an A/B drive ~4 in 10 mappings went at once;
-  with it on for a whole drive, cars no longer vanished as they came close (their full models had come
-  too late), while textures are still late (2026-11-28).
-- Reflections and daylight glare from the ambient stand-in (`VICTORY_AMBIENT_SPECULAR`,
-  `VICTORY_AMBIENT_OTHER`, both on with `VICTORY_AMBIENT`): without the ray-tracing structures the
-  title's reflection rays find only the sky. The estimate of the room's light (beloooo's stand-in, below)
-  is written over the rough reflections the screen-probe resolve (`CS_ScreenProbes_TemporalResolve`)
-  leaves, over those `63381c3250b287fa` writes again after it, and over the reflections of see-through
-  surfaces (`34992f2b65a789a5`, glass); the resolve's third output (fed by `940c2635dc1312f4`, ~90 times
-  the room's light by day) is bounded by it. The two later programs are matched by their hashes (their
-  containers have no names); MiamiGame/XTP's shader-roles analysis was read to place them. Found with
-  frame captures and their pixel history (2026-11-28); not confirmed in play, so play.ps1 leaves both off.
-- A leak of our own fixed: the shapes of views of placed memory (a view's description without its
-  address, meant to be as many as the title has kinds of textures and buffers) kept the resource
-  description's padding words 1 and 13, where the title leaves what its stack held, so every leftover was
-  a new shape: 570 to 3.7 million in a 35-minute Series S run, our own allocations 3.0 to 5.3 GB, the PC's
-  free memory down to ~0.1 GB. The padding is left out of the shape as `texture_at` already left it out of
-  its key (`VICTORY_PLACED_FILLER=1`: kept, as before), and the log's count of such leftovers stops at
-  65,536 (2026-11-28).
-- Frame replay fixes: buffers in heaps opened from existing memory lose their cross-adapter mark
-  (D3D12 refused them once the heap's sharing was dropped); memory made not resident is made resident
-  (the first copy into a texture faulted); `--breadcrumbs` now says, when the card is lost, where it
-  faulted, in which resource (named by its capture id, with its record) and the command each list
-  stopped at; the recorder removes its `go` file once it fires.
-- Tried and left off: fresh page mappings without the drain (`VICTORY_MAP_FRESH=1` turns it on;
-  A/B-able). A page-mapping call that only maps where nothing (or only the title's filler page) is
-  mapped went ahead without waiting for the earlier submissions to be prepared (`VICTORY_MAP_DRAIN`).
-  In two A/B drives (2026-11-28) only ~0.16 calls a frame qualified against ~0.9 that still drained
-  (mappings over pages with data, and unmappings), frames were no better and textures came no sooner.
-- **The audio DSP's convolutions carried out** (`VICTORY_DSP_CONVOLVE=0`: none, `phone`: only short
-  ones): the console's audio DSP (`chad.dll`) was emulated with silent outputs, since the layout its
-  impulse responses come in was not known, so reverbs were dry and the other end of a phone call was
-  not heard. The layout, worked out from the title's own (2026-11-28, `VICTORY_DSP_DUMP=<dir>` saves
-  them): partitions of 2,048 floats, each the first 1,024 bins (real and imaginary in turn) of the
-  transform of 2,048 samples of the response, the windows 1,024 samples apart and the first beginning
-  1,024 samples before it; the second half of each window is the next 1,024 samples of the response. A
-  phone's reads back as 300-4,000 Hz with -40 dB above 6 kHz, the rooms' as reverbs of 1.3-2 s. The
-  response is rebuilt and run as a uniformly partitioned convolution (overlap-save, blocks of 1,024; a
-  numpy check of the same steps matched direct convolution to 3e-8). Before that, the short ones (at
-  most 65,536 floats) gave their input through a 300-3,400 Hz band-pass (`VICTORY_DSP_PHONE`), still
-  the fallback when the convolution is off; `VICTORY_DSP_PASS=1` passes every convolution through dry.
-- Card copies take only the changed ones (`VICTORY_CARD_TOUCHED=0`: every copy looked at, as before):
-  a copy in the card's memory notes itself when its CPU side changes, instead of the submitting thread
-  looking at all ~3,400 of them for every submission. The time for copies in the card's memory went
-  from ~4.4-5.6 to ~2.7 ms a frame on Series S (2026-11-28).
-- Series X with today's settings (2026-11-28, no FSR, 10 minutes): ~39 ms on average (~25 fps), slowest
-  tenth ~46 ms, VRAM 12.1 of 13.9 GB, free RAM down to ~0.1 GB on 32 GB. With `-Fsr4K quality`: ~61 ms,
-  and about three times the title memory copied per frame. `-RenderScale 0.8` on Series S ended in the
-  title's own break point while loading.
-- Tried and left off: landed lists reset aside (`VICTORY_LAND_ASIDE=1` turns it on; A/B-able). The
-  host lists of flights the card has run were reset and pooled by the thread that settles flights, not
-  by the submitting thread (~9 % of its sampled time in an earlier profile). In an A/B drive
-  (2026-11-28) the submitting thread's work stayed at ~24-28 ms a frame either way.
-- Heaps' records asked for at submit (`VICTORY_SYNC_AT_SUBMIT=1`, on in play.ps1, A/B-able): the round that mirrors the descriptor records the title copied into its
-  heap is asked for when the title submits, and made beside the line while it gets there, instead of
-  when the submitting thread prepares the submission. That thread waited 6-9 ms a frame for those
-  rounds, which also took in what the title had written since for the submissions behind. In an A/B
-  drive (2026-11-28, 20 s each way) the wait went from ~6-9 to ~1-4 ms a frame, the slowest tenth of
-  frames from mostly ~40 to mostly ~38 ms, with no new visual faults seen.
-- Slot marks (`VICTORY_SLOT_MARKS=0`: off): a slot update that would only take a slot out of the
-  queue of textures picked by index, or out of the placed-texture spans, skips that structure's lock
-  when a lock-free mark says the slot is not there. The threads that make the heaps' records spent
-  ~20 % of their time queued for those two locks in a profile while driving, mostly for slots in
-  neither; the wait for the records did not measurably change with it (2026-11-28).
-- Tried and left off on 2026-11-28, on by default since 2026-11-29 (see `VICTORY_MAP_IN_LINE` above): page mappings in the line (A/B-able). The
-  title's page-mapping calls became a job in their queue's order, done by the submitting thread, instead
-  of the title's streaming thread waiting for every submission before them (`VICTORY_MAP_DRAIN`; that
-  thread stood ~58 % of its sampled time in that wait in a profile while driving). In an A/B drive
-  (2026-11-28) frames were worse with it (means 50-58 ms against 38-43 ms off) and textures no faster.
-  Turning the drain off instead was no faster either and was followed by a device removal.
-- Read-back buffers for textures the title reads back are kept after their texels land and handed
-  out again by size (`VICTORY_READBACK_POOL=0`: made each time, as before): making one at every
-  list's close took 3-5 % of the translating threads' time in a profile while driving.
-- `VICTORY_TABLE_REUSE_COUNT=1` counts how many descriptor tables a list makes that an earlier list
-  made with the same records (nothing changes): building tables took ~47 % of the translating threads'
-  time in that profile, every list making each of its tables anew.
-- The sampling profiler (`VICTORY_PROFILE`) stops a thread's stack walk where a function's frame
-  register does not point into that thread's stack: a sample of a title thread taken mid-function
-  read through a garbage frame pointer and ended the process.
-- Tried and left off (`VICTORY_CRITICAL_PRIORITY=1` turns it on): the threads a submission waits
-  for (the heaps' records, the relay and its landing threads) at above-normal priority. The wait for
-  the heaps' records fell from ~8 to ~4 ms a frame, but the picture froze for seconds at a time, often,
-  while the game went on: with 13 of our threads above the title's own, those stood until Windows
-  lifted them.
-- Host copies of placed textures whose console memory is no longer mapped are let go once idle for
-  30 seconds (2 seconds made 16,800 of 78,000 come back, uploaded again), whether or not the card is near its limit (`VICTORY_DEAD_SWEEP=0`: kept, as before):
-  11 minutes into a Series S run 2.7 GB of them were still on the card while 9.3 GB of the PC's
-  memory was shared with it. The same checks as the existing sweep (no list, no slot, nothing else
-  holds it); a later use makes the copy again.
-- Skipping the logo and intro movies (`-SkipIntro`, `VICTORY_SKIP_BINK`): written by C-GDev
-  (fxceless/victory-fork pull request 613; the idea from XCL pull request #1053), as carried in
-  CuteBooty/victory-8gb and trustno1-coder/victory-nvidia e31f4740.
-- With the line of submissions (`VICTORY_THIN=1` turns it on), the title's queue page mappings
-  (`CopyPageMappingsBatchX`) wait until the lists submitted before them are translated and prepared
-  (`VICTORY_MAP_DRAIN=0`: not): the call is a queue's, in its order, and was done at once on the
-  assumption that every earlier submission had run. Suspected of THIN's stretched-geometry frames.
-- AMD frame generation with FSR (`-Fsr4K ... -FrameGen`, `VICTORY_FRAMEGEN=1`): `framegen.rs` and its
-  hooks from TaynanGT/Vice-Tay 3236af66 (Taynan Piza, with beloooo), whose ABI and swap-chain flow follow
-  PastiiJay/klbf-lab 793c56c3; without its DLSS path and panel changes.
-- The title's output size (`-Output 2560x1440`, `VICTORY_OUTPUT`; with `-Fsr4K`, FSR upscales to it):
-  `resolution.rs` and `frame_rate.rs` from this repository's later main.
-- Renderer patch 6 (`VICTORY_PORT_GUARD=1`, off by default): the write guards' lock shared, with a
-  claim per 64 KiB block, and refresh planning beside the submitting thread; this repository's
-  later main (9d723e8, 2edf844, 65f9707, 00ab2ac, 8f02bf7, 88b63a2) without the rest of it.
-- Renderer patches 1 and 5 (`VICTORY_PORT_CONSTANTS`, `VICTORY_PORT_CBV`) and patch 1's ordering fix
-  (`VICTORY_PORT_CONSTANTS_ORDER`), from this repository's later main (86dc109, 4b82f6c, 9c23e8d,
-  631400f, 3e04ca0, 15c3d0e, 3920dc2); `scripts\play.ps1 -Ports` turns on 1, 5 and 6, with patch 1's
-  ordering off: checking each in-place indirect execution alone took about 36 ms of the card a frame
-  here (61 ms busy against 25), at the cost of trees and palms that can drop out for a few frames.
-- Descriptor tables planned once per pipeline (`TablePlan`): codec-d/cool_fox 641835a4 by Graham,
-  via this repository's later main (46e3297).
-- Tried and taken out again: renderer port RT part 1 (this repository's later main, 84917c3 and
-  014d52d; it removed the submitting thread's wait but the frame was no shorter here), the fallback
-  heaps that came with 46e3297, and the tool that found which module asked for big memory blocks
-  (`VICTORY_ALLOC_OWNERS`; the RAM investigation is done). The diagnostics panel
-  (`VICTORY_PANEL`) is gone too: F3 now hides and shows the corner boxes instead.
-- A descriptor slot that keeps showing the same resource no longer clones it on every draw (a
-  reference count shared by the recording threads).
-- A table made afresh copies its descriptors in one call and retires what its slots let go of
-  together (`VICTORY_TABLE_BATCH=1`, off by default); a thread's memory of which host copy holds a
-  buffer is forgotten only for the MiB a buffer changed in, not for every buffer anywhere
-  (`VICTORY_FIND_BY_RANGE=1`, off by default; `scripts\play.ps1` turns both on). Both from the
-  recording threads' profile of this copy: about 15 times fewer copy calls, and some 8-16 % less time
-  per draw with both on in one A/B run (four phases each, noisy).
-
-- Textures picked by index that are viewed at a second address of the same pages are told when
-  our own writes or a file read change those pages, as the guarded writes already were: they kept
-  their old picture until a recheck found them changed (40 in a session of 2026-11-29 here, a
-  median of 176 frames late). From DoubleGhosty/cool_fox 872c383 (fabian-wolf09).
-
-- Descriptor work from FreddyxS's pull requests to this repository (#2-#5, 2026-11-28): dynamic
-  descriptor slots found through a packed bitmap, a 64-bit word at a time (#3, after Xavi Fortes'
-  VIctory-RDNA 13e1f5e: 32 KiB instead of 256 KiB for 262,144 slots); a fresh table walks the pipeline's
-  sorted declarations with one cursor instead of searching for each slot (#4); a group's constant-buffer
-  declarations are filtered out once per table plan instead of on every bind (#5: 72 % fewer candidates
-  over the title's shaders); and the descriptor tests brought in line with this copy's texture order and
-  padding rules (#2).
-
-## Credits
-
-This is a tree of other people's work with more on top. The history is kept, and
-commits taken from elsewhere name the commit and its author.
-
-- **[VIctory](https://github.com/Marvisak/VIctory)** by Marvisak and its
-  contributors: the loader, the runtime services, the Direct3D 12 back end and
-  the shader recompiler.
-- **[fxceless/victory-fork](https://github.com/fxceless/victory-fork)**: the fork
-  avatarmanz's started from, the card-buffer comparisons on the card, and the people whose pull
-  requests it carries.
-- **[DexNom/VIctory](https://github.com/DexNom/VIctory)**: ray tracing fixes,
-  cube gradients, sparse textures.
-- **[Belobug/VIctory-Belobug-AMD](https://github.com/Belobug/VIctory-Belobug-AMD)**:
-  the ambient light idea, pipeline workers, and work by romainhedouin.
-- **[FQY55kai/ZJOU-VICTORY](https://github.com/FQY55kai/ZJOU-VICTORY)**.
-- **[myokex/victory-amd](https://github.com/myokex/victory-amd)**: the guard over
-  every view of a page (with Spexivus, joroyt and tightfall), and Joshua Odom's
-  reads into title memory.
-- **Geckomacabre** and **cxy0072019-sketch**: the texture read-back.
-- **[MiamiGame/XTP](https://github.com/MiamiGame/XTP)**: its shader-roles analysis, read to
-  place the reflection programs (no code of it is here).
-- **[XCL](https://github.com/ivall/xcl)** (GPL-2.0-only) was read for how the same
-  title behaves under another layer; no code of it is here.
-- **[avatarmanz/VIctory-7900XTX](https://github.com/avatarmanz/VIctory-7900XTX)**: the fork this
-  copy is built on, and the renderer patches behind `-Ports`.
-- **[trustno1-coder/victory-nvidia](https://github.com/trustno1-coder/victory-nvidia)**: the 1 MB
-  card-buffer setting, and the intro skip as carried there.
-- **[TaynanGT/Vice-Tay](https://github.com/TaynanGT/Vice-Tay)**: the frame generation code.
-- **[DoubleGhosty/cool_fox](https://github.com/DoubleGhosty/cool_fox)** (fabian-wolf09): textures at a
-  page's other addresses told of unseen writes (872c383), and more title memory by address on the card
-  where RAM is short (fc4ab99).
-- **[Spaghetih/victory-sley-fork](https://github.com/Spaghetih/victory-sley-fork)**: our allocations from
-  mimalloc (9597deb). mimalloc itself is Microsoft's (MIT).
-- **[ToLIManl/VIctory-Hydra](https://github.com/ToLIManl/VIctory-Hydra)**: the level-of-detail and culling
-  settings and their Max-FPS values (ecbd78b, 85e7e07).
-- **FreddyxS**: the descriptor slot bitmap, table snapshot and table-plan changes and test fixes
-  (pull requests #2-#5 here), and **[Xavi Fortes/VIctory-RDNA](https://github.com/XaviFortes/VIctory-RDNA)**
-  (13e1f5e), whose packed slot map #3 ports.
-- **ZETTROX**: credited in avatarmanz's README.
-- This copy's changes were made with [Claude Code](https://claude.com/claude-code).
-
-## License
-
-GPL-3.0-or-later, as VIctory. See [LICENSE](LICENSE); the one file that is not
-covered is named in [docs/asset-policy.md](docs/asset-policy.md).
+Please include the exact branch and commit, GPU/driver and Windows versions, reproducible steps, relevant `VICTORY_*` settings, and logs with sensitive paths or proprietary material removed. Performance reports should include comparable settings and frame-time statistics, not just peak FPS.
